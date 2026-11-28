@@ -1,0 +1,208 @@
+"""Job slots with a RAM budget: the counting semaphore behind the jobs skill (folder: stackconfig `slots_dir`).
+
+A job takes a slot of its class (light <= 4, medium <= 2, heavy <= 1 at once) and reserves its expected peak RAM.
+It starts only if
+- its class has a free slot,
+- the reservations of running jobs plus its own stay within the budget (physical RAM minus 4 GB for Windows, the IDE
+  and the schedulers),
+- free RAM now is at least its peak plus 2 GB (the scheduler doc's rule), and
+- for medium: no heavy job runs while free RAM is under 4 GB (the doc's rule).
+Holders are files in <slots_dir>/slots/<id>.json; a holder whose pid has exited, or which is older than twice its
+expected time, is stale and dropped. A heavy slot also creates <slots_dir>/heavy/owner.txt, the older convention
+other sessions check, and a heavy slot is refused while that directory exists. Every check is a few small files plus
+one Windows API call (no PowerShell), so a call takes milliseconds.
+
+CLI: python slots.py status | acquire <job> <light|medium|heavy> <ram_gb> <expected_min> [pid] | release <id>
+"""
+import ctypes
+import json
+import os
+import sys
+import time
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from stackconfig import CFG
+
+ROOT = Path(os.environ.get("SLOTS_DIR", CFG["slots_dir"]))
+LIMIT = {"light": 4, "medium": 2, "heavy": 1}
+OS_RESERVE_GB = 4.0
+MARGIN_GB = float(os.environ.get("SLOTS_MARGIN_GB", 2.0))  # lower only with the owner's per-occasion yes; log it
+# free RAM a medium job needs beside a heavy one; SLOTS_MEDIUM_MIN_FREE_GB lowers it for one call when the user allows
+MEDIUM_MIN_FREE_GB = float(os.environ.get("SLOTS_MEDIUM_MIN_FREE_GB", 4.0))
+
+
+class _MEM(ctypes.Structure):
+    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+
+def memory_gb():
+    """(total, free) physical RAM in GB."""
+    if os.name != "nt":
+        try:
+            info = dict(ln.split(":", 1) for ln in Path("/proc/meminfo").read_text().splitlines() if ":" in ln)
+            kb = lambda k: int(info[k].split()[0]) / 2 ** 20  # noqa: E731
+            return kb("MemTotal"), kb("MemAvailable")
+        except (OSError, KeyError, ValueError):  # not Linux (e.g. macOS): free = free pages only, an underestimate
+            page = os.sysconf("SC_PAGE_SIZE")
+            return (os.sysconf("SC_PHYS_PAGES") * page / 2 ** 30,
+                    os.sysconf("SC_AVPHYS_PAGES") * page / 2 ** 30 if "SC_AVPHYS_PAGES" in os.sysconf_names else 0.0)
+    m = _MEM()
+    m.dwLength = ctypes.sizeof(_MEM)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return m.ullTotalPhys / 2 ** 30, m.ullAvailPhys / 2 ** 30
+
+
+def pid_alive(pid):
+    if not pid:
+        return None
+    if os.name != "nt":
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:      # alive, owned by another user
+            return True
+        return True
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    k.GetExitCodeProcess(h, ctypes.byref(code))
+    k.CloseHandle(h)
+    return code.value == 259                             # STILL_ACTIVE
+
+
+class _Mutex:
+    """A short critical section across processes: mkdir is atomic. Broken after 30 s (a crashed holder)."""
+
+    def __init__(self, root):
+        self.d = root / "slots.mutex"
+
+    def __enter__(self):
+        for _ in range(300):
+            try:
+                self.d.mkdir(parents=True)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.d.stat().st_mtime > 30:
+                        self.d.rmdir()
+                        continue
+                except OSError:
+                    pass
+                time.sleep(0.05)
+        raise TimeoutError("slots mutex busy for 15 s")
+
+    def __exit__(self, *exc):
+        try:
+            self.d.rmdir()
+        except OSError:
+            pass
+
+
+def holders(root=ROOT, now=None):
+    """Live holders; stale ones are deleted."""
+    now = now or datetime.now()
+    out = []
+    for f in (root / "slots").glob("*.json"):
+        try:
+            h = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        too_old = now - datetime.fromisoformat(h["start"]) > timedelta(minutes=2 * h["expected_min"])
+        if pid_alive(h.get("pid")) is False or too_old:
+            f.unlink(missing_ok=True)
+            if h["cls"] == "heavy":
+                _drop_heavy_dir(root, h["id"])
+            continue
+        out.append(h)
+    return out
+
+
+def _drop_heavy_dir(root, sid):
+    d = root / "heavy"
+    try:
+        if f"slot: {sid}" in (d / "owner.txt").read_text(encoding="utf-8"):
+            (d / "owner.txt").unlink()
+            d.rmdir()
+    except OSError:
+        pass
+
+
+def decide(cls, ram_gb, live, total_gb, free_gb, heavy_dir_held):
+    """Pure rule: (ok, reason). Kept separate so it can be tested without files or the OS."""
+    if cls not in LIMIT:
+        return False, f"unknown class {cls}"
+    if sum(h["cls"] == cls for h in live) >= LIMIT[cls]:
+        return False, f"all {LIMIT[cls]} {cls} slots taken"
+    if cls == "heavy" and heavy_dir_held:
+        return False, f"{ROOT / 'heavy'} is held (older convention)"
+    reserved = sum(h["ram_gb"] for h in live)
+    if reserved + ram_gb > total_gb - OS_RESERVE_GB:
+        return False, f"RAM budget: {reserved:.1f} GB reserved + {ram_gb} > {total_gb - OS_RESERVE_GB:.1f}"
+    if free_gb < ram_gb + MARGIN_GB:
+        return False, f"free RAM {free_gb:.1f} GB < {ram_gb} + {MARGIN_GB}"
+    if cls == "medium" and (heavy_dir_held or any(h["cls"] == "heavy" for h in live)) and free_gb < MEDIUM_MIN_FREE_GB:
+        return False, f"a heavy job runs and free RAM {free_gb:.1f} GB < {MEDIUM_MIN_FREE_GB}"
+    return True, "ok"
+
+
+def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb):
+    """Slot id, or None and the reason."""
+    with _Mutex(root):
+        live = holders(root)
+        heavy = root / "heavy"
+        total, free = mem()
+        ok, why = decide(cls, float(ram_gb), live, total, free, heavy.exists())
+        if not ok:
+            return None, why
+        sid = uuid.uuid4().hex[:8]
+        h = dict(id=sid, job=job, cls=cls, ram_gb=float(ram_gb), expected_min=float(expected_min), pid=pid,
+                 start=datetime.now().isoformat(timespec="seconds"))
+        (root / "slots").mkdir(parents=True, exist_ok=True)
+        (root / "slots" / f"{sid}.json").write_text(json.dumps(h), encoding="utf-8")
+        if cls == "heavy":
+            heavy.mkdir()
+            (heavy / "owner.txt").write_text(f"job: {job}\nslot: {sid}\npid: {pid}\nstart: {h['start']}\n"
+                                             f"expected_minutes: {expected_min}\n", encoding="utf-8")
+        return sid, "ok"
+
+
+def release(sid, root=ROOT):
+    with _Mutex(root):
+        f = root / "slots" / f"{sid}.json"
+        try:
+            h = json.loads(f.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+        f.unlink()
+        if h["cls"] == "heavy":
+            _drop_heavy_dir(root, sid)
+        return True
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd == "status":
+        total, free = memory_gb()
+        print(f"RAM {free:.1f} of {total:.1f} GB free; heavy dir {'held' if (ROOT / 'heavy').exists() else 'free'}")
+        for h in holders():
+            print(f"  {h['id']} {h['cls']:6s} {h['ram_gb']:4.1f} GB  {h['job']}  since {h['start']}")
+    elif cmd == "acquire":
+        sid, why = acquire(argv[1], argv[2], float(argv[3]), float(argv[4]), int(argv[5]) if len(argv) > 5 else None)
+        print(sid or f"refused: {why}")
+        sys.exit(0 if sid else 1)
+    elif cmd == "release":
+        sys.exit(0 if release(argv[1]) else 1)
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

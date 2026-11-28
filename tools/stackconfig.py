@@ -1,0 +1,49 @@
+"""Local settings for the dev stack: `~/.devstack.json` (or the file in $DEVSTACK_CONFIG) over portable defaults.
+
+Every tool reads its paths from here, so the tools carry no one person's machine. The defaults live under the
+user's home; a person's own values (their drives, schedulers, accounts) go in the JSON file, which is never shared.
+Unknown keys in the file are an error (a typo would otherwise fall back to a default silently).
+"""
+import json
+import os
+from pathlib import Path
+
+HOME = Path.home()
+DEFAULTS = {
+    "memory_dir": str(HOME / ".claude-shared-memory"),        # shared memory: INDEX.md, lints, facts
+    "skills_dir": str(HOME / ".claude-shared-skills"),        # the skill stack (core/, modules/)
+    "harness_skill_dirs": [str(HOME / ".claude" / "skills")],  # where each harness looks for skills
+    "account_dirs": [str(HOME / ".claude")],                  # Claude config dirs whose projects/*/memory/MEMORY.md copy INDEX.md
+    "commit_schedule": str(HOME / ".commit_schedule"),        # commit-queue module (queue.py, timer.py, plan.json)
+    "push_schedule": str(HOME / ".push_schedule"),            # push scheduler (branches.json)
+    "events_log": str(HOME / ".devstack" / "events.jsonl"),
+    "slots_dir": str(HOME / ".devstack" / "locks"),
+    "tasks": "",                                              # default tasks.json for `loop.py status`
+    "disks": [HOME.anchor or "/"],
+    "disk_low_gb": 5.0,
+    "tools_dir": str(Path(__file__).resolve().parent),           # path the hooks call (a stable link is fine)
+    "agent_env_markers": ["CLAUDECODE", "CLAUDE_CODE_", "T3CODE_", "CODEX_", "GEMINI_CLI", "ANTIGRAVITY",
+                          "CURSOR_AGENT", "DEVSTACK_AGENT"],   # env names (prefixes) that mark an agent shell
+    "guard_skip": [],                                         # queued repos that get no git hooks
+    "instruction_files": [],                                  # global instruction files that get the ALWAYS.md block
+    "modules": [],                                            # optional skill modules installed (modules/<name>)
+}
+
+
+def config_path():
+    return Path(os.environ.get("DEVSTACK_CONFIG", HOME / ".devstack.json"))
+
+
+def load(path=None):
+    path = Path(path) if path else config_path()
+    cfg = dict(DEFAULTS)
+    if path.exists():
+        mine = json.loads(path.read_text(encoding="utf-8"))
+        unknown = sorted(set(mine) - set(DEFAULTS))
+        if unknown:
+            raise ValueError(f"{path}: unknown keys {unknown}; known: {sorted(DEFAULTS)}")
+        cfg.update(mine)
+    return cfg
+
+
+CFG = load()
