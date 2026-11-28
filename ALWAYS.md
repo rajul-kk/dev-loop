@@ -9,6 +9,9 @@
   medium or heavy job; check RAM and disk first (`python {tools_dir}/loop.py status`).
 - **Claims**: claim a task before working on it (`python {tools_dir}/taskgraph.py <tasks.json> claim <id>`); leave
   tasks other agents have claimed alone, except to review them read-only.
+- **Code**: all code writing and development follows ponytail: the smallest complete change (reuse what exists,
+  then the standard library, then the least new code), every caller and test it touches finished, and a
+  `/ponytail-review` in every review. Without the plugin, read its rules (path in `{skills_dir}/LOCAL.md`, Tools).
 - **Procedures** are in the skills (`{skills_dir}/core`, `{skills_dir}/modules`): start research or code work with
   `devloop`. This machine's paths, repos, agents and owner rules are in `{skills_dir}/LOCAL.md`; read it once per
   session. If this harness can't load skills, read `{skills_dir}/core/devloop/SKILL.md` directly.

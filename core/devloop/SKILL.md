@@ -63,7 +63,7 @@ before reporting done check the work against it and say which applied.
 |---|---|---|
 | 0 | List the lints that apply (`python <tools>/memlint.py lints`, the matching code-lint topic files, the architecture lints) and apply them before writing; record "Lints applied: ..." | `devloop` |
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
-| 2 | Write the code, with tests. **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
+| 2 | Write the code, with tests, under the **ponytail** rules (the smallest complete change: reuse, stdlib, then the least new code; finish every caller, test and fixture it touches). **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
 | 3 | Review round: my review, a second-model review, first-pass triage, ledger | `review-round` (other agents: `agent-threads`) |
 | 4 | Fix and untangle (mandatory; one pass per gate over the code it touched) | `untangle-codebase` |
 | 5 | Add lints (may be none): each new bug class or near-miss into its code-lint topic file or the architecture lints, with origin and `Predicted: ...; observed: ...`, under the id `memlint.py next L\|A` prints; widen an existing lint before adding one. Once per gate, `memlint.py prune`: merge near-duplicates, `retire <id> "<why>"` what no longer applies, add "Enforced by" where a tool or hook really checks it; an uncited lint is a candidate, not a verdict | `devloop` |
@@ -86,19 +86,24 @@ that removes hidden and needless links can stand in). In this loop:
   calls), logged with the gate id, before the gate's commits.
 - The "Ask" step (Comments / Tests) is asked once per repo and the answer kept in the repo's decision log
   (`docs/untangle-log.md`, untracked); LOCAL records the answers so far. Don't re-ask each iteration.
-- Evidence: `python <tools>/codegraph.py <repo> --paths ...` at the start and end; where the ponytail plugin is
-  installed, `/ponytail-debt` lists `shortcut:` comments (each fixed or logged) and `/ponytail-audit` covers a
-  whole-gate pass.
+- Evidence: `python <tools>/codegraph.py <repo> --paths ...` at the start and end; `/ponytail-debt` lists
+  `shortcut:` comments (each fixed or logged) and `/ponytail-audit` covers a whole-gate pass.
 - Behaviour unchanged at the end: tests plus a before/after run on real data (outputs by sha256).
 - Remove implicit state machines (mode flags, required call orders, module-level mutable state), tangled functions
   (several jobs, boolean parameter lists) and tangled tests (several behaviours, order or shared state), in the
   existing code too.
 - Receipt: `receipts.py untangle <paths>` (`review-round`).
-- Lean helpers, where the ponytail plugin is installed: `/ponytail-review <paths>` beside the step 3 review,
-  `/ponytail-debt` and `/ponytail-audit` here. Lints, receipts, gate rules and owner rules beat its minimalism.
 
 `context.md` also gets a line whenever a long job launches, fails, is relaunched or finishes (what, where, expected
 end, next action), and is checked against reality before any status report.
+
+## Ponytail (all code writing and development)
+
+Every code change, script and design is written and reviewed with the ponytail plugin (DietrichGebert/ponytail):
+its rules while writing (step 2), `/ponytail-review` in every review round (step 3), `/ponytail-debt` and
+`/ponytail-audit` in untangle (step 4). A harness without the plugin reads its rule file (path in LOCAL's Tools
+table) and applies it by hand. Lints, receipts, gate rules and owner rules beat its minimalism: never delete a
+validity check, guard or test because it calls it unneeded, only with evidence nothing depends on it.
 
 ## Reporting
 

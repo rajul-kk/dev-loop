@@ -11,8 +11,8 @@ LOCAL names the second reviewer and the triage agent; `agent-threads` says how t
 
 - **Mine:** `/code-review medium <paths> --max-findings 5`, args asking only for findings that would make a run,
   verdict or written claim wrong; list already-decided skips in the args. A diff review misses new untracked files:
-  name each one as a whole-file target and read the coverage line before any receipt. New code or a new file also
-  gets a lean review (`/ponytail-review <paths>` where installed); its lean findings are triaged like any others.
+  name each one as a whole-file target and read the coverage line before any receipt. Every code change also
+  gets a lean review (`/ponytail-review <paths>`, devloop's Ponytail section); its findings are triaged like any others.
 - **Second model:** a fresh review with a full brief (`agent-threads`), each round, including re-checks and claim
   checks. Fresh context for new files and designs.
 - **First-pass triage** (if LOCAL names a triage agent): it labels the combined findings; I confirm or change each.
