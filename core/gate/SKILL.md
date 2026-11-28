@@ -16,6 +16,12 @@ the project's gate ids, the folder format to copy and any tool restrictions.
 3. **Dry run**: noise floor, replicate spread and measured cost, on the real stack, peak RAM measured on a slice
    first (`jobs`). The bar must be able to fail on the dry data.
 4. **Bar: the owner's decision.** Propose a number with the reason; never set it myself. No gated run without it.
+   **Delegated bars:** when the owner delegates bar-setting for a stretch of work (their words and date go in LOCAL),
+   the two reviewer agents set it instead: each gets the draft, dry-run numbers and noise floor in its own brief
+   (`agent-threads`), without the other's answer or my proposed number, and returns a bar with its reason. Equal or
+   both within the dry run's noise floor: that bar. Otherwise the stricter one (harder to pass); never the laxer.
+   A reviewer that can't answer means no bar: the gate waits for the owner. The registration quotes the delegation,
+   both proposals and the rule used, and says "bar set by delegated review, not by the owner".
 5. **Registration** (`registration.md`): question, the change, bar, what was seen before registering, validity rules
    (INVALID, not FAIL), my prediction, run plan with cost, pins (SHA-256 of the committed LF bytes). Committed
    (`commit-queue`) **before** the gated run starts.
