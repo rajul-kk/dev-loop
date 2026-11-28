@@ -1,0 +1,522 @@
+"""Tests for the loop tools: each against a case whose answer is known by hand."""
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+sys.path.append(str(Path(__file__).resolve().parent))
+import codegraph  # noqa: E402
+import eventlog  # noqa: E402
+import gitguard  # noqa: E402
+import hooks  # noqa: E402
+import memlint  # noqa: E402
+import receipts  # noqa: E402
+import rescache  # noqa: E402
+import slots  # noqa: E402
+import taskgraph  # noqa: E402
+
+
+# ---- 1 task graph ----
+def tasks():
+    return {"a": {"deps": [], "status": "done"}, "b": {"deps": ["a"]}, "c": {"deps": ["b"]},
+            "d": {"deps": ["c", "x"]}, "x": {"deps": [], "status": "running"}}
+
+
+def test_ready_and_bottlenecks():
+    t = tasks()
+    assert taskgraph.ready(t) == ["b"] and taskgraph.check(t) == []
+    waits, holds = taskgraph.blocked(t)
+    assert waits == {"c": ["b"], "d": ["c", "x"]}
+    assert holds["b"] == 2 and holds["c"] == 1 and holds["x"] == 1        # b holds up c and (through c) d
+
+
+def test_cycles_and_unknown_deps_are_reported():
+    t = tasks()
+    t["a"]["deps"] = ["c"]
+    t["b"]["deps"].append("nope")
+    bad = taskgraph.check(t)
+    assert any(b.startswith("cycle") for b in bad) and any("unknown dep nope" in b for b in bad)
+
+
+# ---- 2 code graph ----
+@pytest.fixture
+def repo(tmp_path):
+    def g(*a):
+        subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+    g("init", "-q")
+    g("config", "user.email", "t@t")
+    g("config", "user.name", "t")
+    p = tmp_path / "pkg"
+    p.mkdir()
+    (p / "__init__.py").write_text("")
+    (p / "core.py").write_text("X = 1\n")
+    (p / "user.py").write_text("from .core import X\n")
+    (p / "copy_a.py").write_text("Y = 1\n")
+    (p / "copy_b.py").write_text("Y = 1\n")
+    g("add", ".")
+    g("commit", "-qm", "init")
+    for i in range(4):                     # copy_a and copy_b always change together, with no import
+        (p / "copy_a.py").write_text(f"Y = {i}\n")
+        (p / "copy_b.py").write_text(f"Y = {i}\n")
+        (p / "core.py").write_text(f"X = {i}\n")
+        g("commit", "-qam", f"c{i}")
+    for i in range(3):                     # user.py changes alone
+        (p / "user.py").write_text(f"from .core import X\nZ = {i}\n")
+        g("commit", "-qam", f"u{i}")
+    return tmp_path
+
+
+def test_hidden_needless_and_volatile_links(repo):
+    r = codegraph.analyse(repo, ["pkg"])
+    pairs = {(h["a"], h["b"]) for h in r["hidden"]}
+    assert ("pkg/copy_a.py", "pkg/copy_b.py") in pairs
+    assert ("pkg/core.py", "pkg/user.py") in {(n["a"], n["b"]) for n in r["needless"]}     # 1 shared commit of 4
+    assert r["imports"]["pkg/user.py"] == ["pkg/core.py"] and r["cycles"] == []
+    t0 = time.perf_counter()
+    assert codegraph.analyse(repo, ["pkg"]) == r                  # cached
+    assert time.perf_counter() - t0 < 1.0
+
+
+# ---- 3 result cache ----
+def test_cache_runs_once_and_misses_when_code_changes(tmp_path):
+    code = tmp_path / "code.py"
+    code.write_text("v1")
+    c, calls = rescache.Cache(tmp_path / "cache", "ns"), []
+
+    def work():
+        calls.append(1)
+        return {"r": 42}
+    assert c.get_or_run(work, {"a": [1, 2]}, [code]) == {"r": 42}
+    assert c.get_or_run(work, {"a": [1, 2]}, [code]) == {"r": 42} and len(calls) == 1
+    c.get_or_run(work, {"a": [1, 3]}, [code])
+    code.write_text("v2")
+    c.get_or_run(work, {"a": [1, 2]}, [code])
+    assert len(calls) == 3
+
+
+def test_cache_hashes_arrays_by_content():
+    np = pytest.importorskip("numpy")
+    c = rescache.Cache("unused", "ns")
+    a = np.arange(6.0)
+    assert c.key({"x": a}) == c.key({"x": a.copy()}) != c.key({"x": a.reshape(2, 3)})
+
+
+# ---- 4 event log ----
+def test_events_state_and_rotation(tmp_path, monkeypatch):
+    log = tmp_path / "ev.jsonl"
+    eventlog.emit("g1", "start", log=log, kit="ihp")
+    eventlog.emit("g2", "start", log=log)
+    eventlog.emit("g1", "end", log=log, ok=True)
+    s = eventlog.state(log)
+    assert s["g1"]["event"] == "end" and s["g1"]["ok"] is True and s["g2"]["event"] == "start"
+    monkeypatch.setattr(eventlog, "ROTATE_BYTES", 10)
+    eventlog.emit("g3", "x", log=log)
+    assert (tmp_path / "ev.1.jsonl").exists() and list(eventlog.state(log)) == ["g3"]
+
+
+# ---- 5 slots ----
+def test_decide_rules():
+    live = [dict(cls="heavy", ram_gb=6.0)]
+    assert slots.decide("heavy", 1, live, 15.7, 8, False)[0] is False                 # one heavy at a time
+    assert slots.decide("medium", 1, live, 15.7, 3.5, False)[0] is False              # heavy runs, < 4 GB free
+    assert slots.decide("medium", 1, live, 15.7, 5.0, False)[0] is True
+    assert slots.decide("medium", 6, live, 15.7, 9.0, False)[0] is False              # 6 + 6 > 11.7 budget
+    assert slots.decide("light", 0.5, [], 15.7, 2.0, False)[0] is False               # free < 0.5 + 2
+    assert slots.decide("heavy", 1, [], 15.7, 9.0, True)[0] is False                  # older heavy lock held
+
+
+def test_acquire_release_and_heavy_dir(tmp_path):
+    mem = lambda: (15.7, 9.0)                                                         # noqa: E731
+    sid, why = slots.acquire("job", "heavy", 3, 60, pid=None, root=tmp_path, mem=mem)
+    assert sid and (tmp_path / "heavy" / "owner.txt").exists()
+    assert slots.acquire("job2", "heavy", 1, 60, root=tmp_path, mem=mem)[0] is None
+    assert slots.release(sid, root=tmp_path) and not (tmp_path / "heavy").exists()
+
+
+def test_stale_holders_are_dropped(tmp_path):
+    (tmp_path / "slots").mkdir()
+    old = dict(id="old", job="j", cls="medium", ram_gb=1, expected_min=1, pid=None,
+               start=(datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds"))
+    dead = dict(old, id="dead", pid=999999, start=datetime.now().isoformat(timespec="seconds"))
+    for h in (old, dead):
+        (tmp_path / "slots" / f"{h['id']}.json").write_text(json.dumps(h))
+    assert slots.holders(tmp_path) == []
+
+
+def test_os_calls_are_fast():
+    t0 = time.perf_counter()
+    total, free = slots.memory_gb()
+    alive = slots.pid_alive(__import__("os").getpid())
+    assert total > 1 and 0 < free <= total and alive is True and time.perf_counter() - t0 < 0.1
+
+
+def test_container_done_never_fires_when_docker_fails(monkeypatch):
+    import container_done
+    def boom(*a, **k):
+        raise OSError("no docker")
+    monkeypatch.setattr(container_done.subprocess, "run", boom)
+    assert container_done.main("abc") == 2
+
+
+# ---- loop status ----
+def test_loop_status_sections(tmp_path, monkeypatch):
+    import loop
+    tj = tmp_path / "tasks.json"
+    tj.write_text(json.dumps({"tasks": {"a": {"deps": [], "owner": "student", "what": "pick"},
+                                        "b": {"deps": ["a"]}, "c": {"deps": []}}}))
+    sched = tmp_path / "sched"
+    sched.mkdir()
+    (sched / "plan.json").write_text(json.dumps({"repo": "X:/r/proj", "gap_min": [1, 2], "commits": [{}, {}]}))
+    (sched / "state.json").write_text(json.dumps({"next": 1, "due": "2026-01-01T00:00:00", "unpushed": 1}))
+    (sched / "watches.json").write_text(json.dumps([{"id": "w", "started": "t", "pid": 1}]))
+    monkeypatch.setattr(loop, "SCHED", sched)
+    log = tmp_path / "ev.jsonl"
+    eventlog.emit("job1", "start", log=log)
+    eventlog.emit("timer:x", "commit", log=log)
+    t = loop.tasks_section(tj)
+    assert t["student"] == ["a: pick"] and t["agent"] == ["c: "] and t["bottlenecks"] == [("a", 1)]
+    assert list(loop.jobs_section(log)) == ["job1"]
+    tm = loop.timer_section(sched)
+    assert tm["alive"] is False and tm["folders"]["proj"] == dict(done="1/2", due="2026-01-01T00:00:00", unpushed=1)
+    assert loop.watches_section(sched)[0]["state"].startswith("fired")
+    m = loop.machine_section(root=tmp_path, mem=lambda: (16.0, 8.0), disk=lambda: {"D": 0.0})
+    assert m["heavy"] is None and m["free_gb"] == 8.0 and m["disk_free_gb"] == {"D": 0.0}
+    assert loop.disks(("D:/",), usage=lambda d: loop.shutil._ntuple_diskusage(10, 7, 3 * 2**30)) == {"D:": 3.0}
+
+
+def test_lock_held_sees_another_holder(tmp_path):
+    import loop
+    p = tmp_path / "x.lock"
+    p.write_text("")
+    assert loop.lock_held(p) is False
+    holder = subprocess.Popen([sys.executable, "-c", (
+        "import msvcrt,sys,time;f=open(sys.argv[1],'a+');f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1);"
+        "print('ok',flush=True);time.sleep(30)"), str(p)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "ok" and loop.lock_held(p) is True
+    finally:
+        holder.kill()
+
+
+# ---- the command lines themselves (the tests above call functions) ----
+@pytest.mark.parametrize("argv", [["taskgraph.py", "{tj}", "next"], ["taskgraph.py", "{tj}", "blocked"],
+                                  ["taskgraph.py", "{tj}", "check"], ["eventlog.py", "state"],
+                                  ["eventlog.py", "emit", "j", "e", "k=v"], ["slots.py", "status"],
+                                  ["loop.py", "status", "--tasks", "{tj}"], ["loop.py", "status", "--tasks", "{tj}", "--json"],
+                                  ["codegraph.py", "{repo}", "--paths", "pkg"]])
+def test_cli_runs(argv, tmp_path, repo):
+    tj = tmp_path / "tasks.json"
+    tj.write_text(json.dumps({"tasks": {"a": {"deps": []}}}))
+    env = dict(__import__("os").environ, EVENTLOG=str(tmp_path / "ev.jsonl"), SLOTS_DIR=str(tmp_path / "locks"))
+    args = [a.format(tj=tj, repo=repo) for a in argv]
+    r = subprocess.run([sys.executable, str(Path(__file__).parent / args[0]), *args[1:]], capture_output=True,
+                       text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip()
+
+
+# ---- 7 step receipts ----
+def test_receipts_follow_content(repo, tmp_path, monkeypatch):
+    log, f = tmp_path / "r.jsonl", repo / "new.py"
+    f.write_text("x = 1\n")
+    h = receipts.blob(repo, "new.py")
+    assert receipts.missing(repo, {"new.py": h}, log=log) == {"new.py": ["review", "untangle", "last-review"]}
+    monkeypatch.chdir(repo)
+    for step in receipts.STEPS:
+        receipts.record(step, repo, ["new.py"], log=log)
+    assert receipts.missing(repo, {"new.py": h, "gone.py": None}, log=log) == {}
+    f.write_text("x = 2\n")                                       # edited after the last review
+    h2 = receipts.blob(repo, "new.py")
+    assert receipts.missing(repo, {"new.py": h2}, log=log) == {"new.py": ["last-review"]}
+    receipts.record("last-review", repo, ["new.py"], log=log, skip="owner: no last review this time")
+    assert receipts.missing(repo, {"new.py": h2}, log=log) == {}
+    later = datetime.now() + timedelta(days=receipts.WINDOW_DAYS + 1)
+    assert receipts.missing(repo, {"new.py": h}, log=log, now=later)["new.py"] == ["review", "untangle", "last-review"]
+
+
+# ---- 8 memory lint ----
+def test_memlint_finds_drift_and_fixes_copies(tmp_path):
+    shared, acct = tmp_path / "shared", tmp_path / "MEMORY.md"
+    shared.mkdir()
+    line = r"- [Code lints](C:\x\.claude-shared-memory\code-lints.md) — lints (L1-L{})"
+    (shared / "INDEX.md").write_text(line.format(2) + "\n", encoding="utf-8")
+    acct.write_text("# mine\n" + line.format(1) + "\n", encoding="utf-8")
+    (shared / "code-lints.md").write_text("- **L1 a**\n- **L2 b**\n", encoding="utf-8")
+    (shared / "architecture-lints.md").write_text("", encoding="utf-8")
+    assert len(memlint.copies(shared / "INDEX.md", [acct])) == 1
+    assert memlint.ranges(shared, [acct]) == [f"{acct}: L1-L1, last is L2"]
+    assert memlint.fix_copies(shared / "INDEX.md", [acct]) == 1
+    assert memlint.copies(shared / "INDEX.md", [acct]) == [] and memlint.ranges(shared, [acct]) == []
+    assert acct.read_text(encoding="utf-8").startswith("# mine\n")
+    rule = " ".join(f"w{i}" for i in range(memlint.SHINGLE + 2))
+    (shared / "a.md").write_text("---\nname: a\n---\n" + rule, encoding="utf-8")
+    (shared / "b.md").write_text("other words then " + rule, encoding="utf-8")
+    (shared / "c.md").write_text("nothing shared here", encoding="utf-8")
+    found = memlint.duplicates([shared / "a.md", shared / "b.md", shared / "c.md"])
+    assert found == ["a.md and b.md share 3 runs of 14 words"]
+
+
+REPOS = ["d:/work/proj/repo-a", "d:/work/repob"]
+
+
+@pytest.mark.parametrize("cmd,cwd,blocked", [
+    ("python - <<'EOF'\np = r'C:\\Users\\x'\nEOF", "C:/", "L15"),                       # today's failures
+    ("cd x && python - <<EOF\nprint('a\\nb')\nEOF", "C:/", "L15"),
+    ("sed -i 's/a/b/' f <<'X'\nC:\\Users\nX", "C:/", "L15"),
+    ("python - <<'EOF'\nprint(1)\nEOF", "C:/", None),                                 # no backslash: fine
+    ("cat >> notes.md <<'EOF'\nC:\\Users\nEOF", "C:/", None),                         # cat copies verbatim
+    ("cat > fix_patch.py <<'EOF'\np = 'C:\\x'\nEOF", "C:/", None),                    # .py file name, not a tool
+    ("python script.py 'C:\\Users'", "C:/", None),
+    ("git commit -m x", "D:/Work/proj/repo-a/gates", "queue"),
+    ("cd D:/Work/RepoB && git push", "C:/", "queue"),
+    ("git -C 'D:/Work/proj/repo-a' commit -q -m x", "C:/", "queue"),
+    ("git -C D:/Work/other commit -m x", "D:/Work/proj/repo-a", None),  # another repo
+    ("git commit -m x", "D:/Work/unqueued", None),
+    ("git status && git log --oneline -3", "D:/Work/RepoB", None),
+    ("git diff HEAD~1 -- commit.py", "D:/Work/RepoB", None),
+    ("Set-Location D:/Work/RepoB; git commit -m x", "C:/", "queue"),                # PowerShell tool
+    ("Set-Location -Path 'D:/Work/RepoB'; git commit -m x", "C:/", "queue"),
+    ("git push origin main", "D:/Work/unqueued", "queue"),                           # any repo: pushes are paused
+    ("git -C D:/Work/x remote add origin u", "C:/", "queue"),
+    ("gh repo create x --private", "C:/", "queue"),
+    ("git remote -v; git log --oneline -1", "D:/Work/unqueued", None),
+    ("git commit --no-verify -m x", "D:/Work/unqueued", "queue"),                     # skips gitguard
+    ("git -c core.hooksPath=/dev/null commit -m x", "D:/Work/unqueued", "queue"),
+    ("git config --get core.hookspath", "D:/Work/unqueued", None),                    # a read is fine
+    ("git config core.hooksPath .nohooks", "D:/Work/unqueued", "queue"),
+])
+def test_bash_guard(cmd, cwd, blocked):
+    out = hooks.bash_guard({"tool_input": {"command": cmd}, "cwd": cwd}, repos=REPOS)
+    if blocked is None:
+        assert out is None
+    else:
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and (
+            "L15" in reason if blocked == "L15" else "queue.py" in reason)
+
+
+def test_scheduled_repos_read_from_the_queue(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "plan.json").write_text(json.dumps({"repo": "D:\\Work\\RepoB\\"}), encoding="utf-8")
+    (tmp_path / "plan.json").write_text("not json", encoding="utf-8")
+    assert hooks.scheduled_repos(tmp_path) == ["d:/work/repob"]
+
+
+def test_memory_check_only_for_memory_paths(monkeypatch):
+    monkeypatch.setattr(memlint, "lint", lambda: ["x differs"])
+    assert hooks.memory_check({"tool_input": {"file_path": "D:\\Work\\repo\\a.py"}}) is None
+    out = hooks.memory_check({"tool_input": {"file_path": "C:\\Users\\me\\.claude-shared-memory\\code-lints.md"}})
+    assert "x differs" in out["hookSpecificOutput"]["additionalContext"]
+    monkeypatch.setattr(memlint, "lint", lambda: [])
+    assert hooks.memory_check({"tool_input": {"file_path": "C:/Users/me/.claude/projects/p/memory/a.md"}}) is None
+
+
+def test_lint_table_is_derived_from_the_entries(tmp_path):
+    (tmp_path / "code-lints.md").write_text(
+        "## Group\n- **L2 Two.** Text.\n  More. Enforced by ruff `X1`. (origin)\n- **L1 One.** Text.\n\n"
+        "- **L1 Again.** Enforced by: manual (review).\n", encoding="utf-8")
+    (tmp_path / "architecture-lints.md").write_text("- **A1 Arch.** Text.\n", encoding="utf-8")
+    (tmp_path / "code-lints-io.md").write_text("- **L3 Three.** Text.\n", encoding="utf-8")   # a topic file
+    c, t3, a = "code-lints.md", "code-lints-io.md", "architecture-lints.md"
+    assert memlint.lint_entries(tmp_path) == [("L3", "Three", "manual", t3), ("L2", "Two", "ruff `X1`", c),
+                                              ("L1", "One", "manual", c), ("L1", "Again", "manual (review)", c),
+                                              ("A1", "Arch", "manual", a)]
+    (tmp_path / "INDEX.md").write_text("- lints (L1-L3, A1-A1)\n", encoding="utf-8")
+    assert memlint.ranges(tmp_path, [tmp_path / "INDEX.md"]) == []       # the last L id is read from the topic files too
+    assert memlint.repeated_ids(tmp_path) == ["lint id L1 is used 2 times"]
+    table = memlint.lint_table(tmp_path).splitlines()
+    assert table[0].startswith("1 of 5 lints") and table[4].startswith("| L1 |") and table[-1].startswith("| A1 |")
+
+
+# ---- skill stack ----
+def test_skillcheck_finds_copies_bad_frontmatter_and_unknown_router_names(tmp_path):
+    import skillcheck
+    shared, harness = tmp_path / "shared", tmp_path / "h"
+    for part, n, fm in (("core", "devloop", "name: devloop\ndescription: d"),
+                        ("modules", "jobs", "name: wrong\ndescription: d")):
+        (shared / part / n).mkdir(parents=True)
+        (shared / part / n / "SKILL.md").write_text(f"---\n{fm}\n---\n", encoding="utf-8")
+    (shared / "LOCAL.md").write_text("x", encoding="utf-8")
+    (shared / "core" / "devloop" / "SKILL.md").write_text(
+        "---\nname: devloop\ndescription: d\n---\n| 1 | step | `jobs` |\n| 2 | step | `ghost` |\n", encoding="utf-8")
+    (harness / "devloop").mkdir(parents=True)                     # a copy, not a link; jobs missing
+    found = skillcheck.check(shared, [harness], ["jobs"])
+    assert "jobs: frontmatter name is 'wrong'" in found
+    assert f"{harness}: no link to jobs" in found
+    assert any("separate copy" in f and "devloop" in f for f in found)
+    assert "devloop names skill 'ghost', which does not exist" in found
+    assert not any("'jobs'" in f and "names skill" in f for f in found)
+
+
+# ---- installer ----
+def _stack(tmp_path):
+    root = tmp_path / "skills"
+    for part, n in (("core", "devloop"), ("core", "gate"), ("modules", "jobs")):
+        (root / part / n).mkdir(parents=True)
+        (root / part / n / "SKILL.md").write_text(f"---\nname: {n}\ndescription: d\n---\n", encoding="utf-8")
+    (root / "LOCAL.md").write_text("x", encoding="utf-8")
+    acct = tmp_path / "acct"
+    (acct / "skills").mkdir(parents=True)
+    (acct / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": "python x/hooks.py bash-guard"}]}]},
+        "other": 1}), encoding="utf-8")
+    cfg = dict(skills_dir=str(root), harness_skill_dirs=[str(acct / "skills")], account_dirs=[str(acct)],
+               modules=["jobs"])
+    return root, acct, cfg
+
+
+def test_install_links_skills_replaces_copies_and_rolls_back(tmp_path, monkeypatch):
+    import install
+    import skillcheck
+    root, acct, cfg = _stack(tmp_path)
+    (acct / "skills" / "gate").mkdir()                                   # an old real copy in the way
+    (acct / "skills" / "gate" / "SKILL.md").write_text("old", encoding="utf-8")
+    steps = install.skill_plan(cfg, cfg["modules"]) + install.hook_plan(cfg)
+    assert sorted(s["do"] for s in steps) == ["link", "link", "replace-copy", "write"]
+    done = install.apply(steps, tmp_path / "bk")
+    assert skillcheck.check(root, cfg["harness_skill_dirs"], cfg["modules"]) == []
+    assert (acct / "skills" / "jobs" / "SKILL.md").read_text(encoding="utf-8").startswith("---")
+    hooks = json.loads((acct / "settings.json").read_text(encoding="utf-8"))
+    assert hooks["other"] == 1 and hooks["hooks"]["PreToolUse"][0]["matcher"] == "Bash|PowerShell"
+    assert len(hooks["hooks"]["PreToolUse"]) == 1 and set(hooks["hooks"]) == set(install.HOOKS)
+    assert install.skill_plan(cfg, cfg["modules"]) + install.hook_plan(cfg) == []      # second run: nothing
+    rec = tmp_path / "rec.json"
+    rec.write_text(json.dumps({"steps": done}), encoding="utf-8")
+    install.rollback(rec)
+    assert (acct / "skills" / "gate" / "SKILL.md").read_text(encoding="utf-8") == "old"
+    assert not os.path.lexists(acct / "skills" / "jobs")
+    assert json.loads((acct / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["matcher"] == "Bash"
+    assert (root / "core" / "gate" / "SKILL.md").exists()               # rollback never touches the sources
+
+
+def test_skillcheck_flags_unknown_module_and_missing_local(tmp_path):
+    import skillcheck
+    root, acct, cfg = _stack(tmp_path)
+    (root / "LOCAL.md").unlink()
+    found = skillcheck.check(root, [], ["nope"])
+    assert any("module 'nope'" in f for f in found) and any("LOCAL.md" in f for f in found)
+
+
+# ---- task claims ----
+def test_claims_keep_other_agents_off_until_they_expire(tmp_path):
+    import taskgraph as tg
+    p = tmp_path / "tasks.json"
+    p.write_text(json.dumps({"tasks": {"a": {"deps": []}, "b": {"deps": ["a"]}}}), encoding="utf-8")
+    t0 = datetime(2026, 11, 28, 12, 0).astimezone()
+    tg.claim(p, "a", "opus", 1, at=t0)
+    assert tg.load(p)["a"]["status"] == "running" and tg.ready(tg.load(p)) == []
+    with pytest.raises(SystemExit, match="claimed by opus"):
+        tg.claim(p, "a", "sol", at=t0 + timedelta(minutes=30))
+    with pytest.raises(SystemExit, match="claimed by opus"):
+        tg.finish(p, "a", "done", "sol", at=t0 + timedelta(minutes=30))
+    tg.claim(p, "a", "opus", 2, renew=True, at=t0 + timedelta(minutes=50))           # renew keeps the start
+    assert tg.load(p)["a"]["claim"]["at"] == t0.isoformat(timespec="seconds")
+    later = t0 + timedelta(hours=3)
+    assert tg.claim_state(tg.load(p)["a"], later)[0] == "expired"
+    c = tg.claim(p, "a", "sol", at=later)                                            # expired: may take over
+    assert c["took_over_from"] == "opus"
+    tg.finish(p, "a", "done", "sol", at=later)
+    assert "claim" not in tg.load(p)["a"] and tg.ready(tg.load(p)) == ["b"]
+    assert not (tmp_path / "tasks.json.lock").exists() and not (tmp_path / "tasks.json.tmp").exists()
+
+
+def test_claim_refuses_done_and_stale_lock_is_broken(tmp_path):
+    import os as _os
+    import taskgraph as tg
+    p = tmp_path / "tasks.json"
+    p.write_text(json.dumps({"tasks": {"a": {"deps": [], "status": "done"}}}), encoding="utf-8")
+    lock = tmp_path / "tasks.json.lock"
+    lock.write_text("")
+    _os.utime(lock, (time.time() - 120, time.time() - 120))                          # a dead holder's lock
+    with pytest.raises(SystemExit, match="is done"):
+        tg.claim(p, "a", "opus")
+    assert not lock.exists()
+
+
+# ---- ambitions ----
+def test_ambitions_link_to_goals_by_id_and_derive_their_state(tmp_path):
+    import taskgraph as tg
+    p = tmp_path / "tasks.json"
+    p.write_text(json.dumps({"tasks": {"g1": {"deps": []}, "g2": {"deps": ["g1"]}}, "note": "kept"}),
+                 encoding="utf-8")
+    tg.set_ambition(p, "amb1", "medium", "open benchmark")
+    tg.set_ambition(p, "amb2", "low", "paper")
+    assert tg.ambition_view(tg.load_doc(p))["amb1"]["state"] == "needs-hash-out"
+    tg.serve(p, "g1", "amb1")
+    tg.serve(p, "g2", "amb1")
+    tg.serve(p, "g2", "amb1")                                                       # idempotent
+    view = tg.ambition_view(tg.load_doc(p))
+    assert view["amb1"] == {"what": "open benchmark", "confidence": "medium", "state": "in-progress",
+                            "goals": ["g1", "g2"], "done": 0, "total": 2}
+    tg.finish(p, "g1", "done")
+    tg.finish(p, "g2", "done")
+    assert tg.ambition_view(tg.load_doc(p))["amb1"]["state"] == "goals-done"
+    tg.retire_ambition(p, "amb2", "owner: out of scope")
+    assert tg.ambition_view(tg.load_doc(p))["amb2"]["state"] == "retired"
+    doc = tg.load_doc(p)
+    assert doc["note"] == "kept" and doc["tasks"]["g2"]["serves"] == ["amb1"]       # other keys survive saves
+    with pytest.raises(SystemExit, match="no ambition"):
+        tg.serve(p, "g1", "amb9")
+    doc["tasks"]["g1"]["serves"].append("ghost")
+    assert tg.ambition_problems(doc) == ["g1: serves unknown ambition ghost"]
+
+AGENT = {"CLAUDECODE": "1"}
+
+
+def guard_fixture(tmp_path):
+    sched = tmp_path / "sched"
+    (sched / "paced").mkdir(parents=True)
+    (sched / "plan.json").write_text(json.dumps({"repo": "D:/Work/RepoB", "push": [["main", "main"]]}), encoding="utf-8")
+    branches = tmp_path / "branches.json"
+    branches.write_text(json.dumps([{"repo": "D:/Work/paced", "local": "master", "remote": "main"}]), encoding="utf-8")
+    return sched, branches
+
+
+@pytest.mark.parametrize("env,idx,ok", [
+    ({}, None, True),                         # a person's own terminal: never blocked
+    (AGENT, None, False),                     # agent hand commit
+    (AGENT, "snapshot.index", True),          # the queue's own commit
+    (AGENT, "paced/snapshot.index", True),     # a folder pacer's index
+    (AGENT, "other.index", False),
+])
+def test_gitguard_pre_commit(tmp_path, env, idx, ok):
+    sched, _ = guard_fixture(tmp_path)
+    env = {**env, **({"GIT_INDEX_FILE": str(sched / idx)} if idx else {})}
+    assert gitguard.decide("pre-commit", env, "D:/Work/RepoB", sched)[0] is ok
+
+
+@pytest.mark.parametrize("repo,ref,ok", [
+    ("D:/Work/RepoB", "refs/heads/main x refs/heads/main y", True),       # in plan.json "push"
+    ("D:/Work/RepoB", "refs/heads/dev x refs/heads/dev y", False),
+    ("d:\\work\\paced\\","refs/heads/master x refs/heads/main y", True),   # in branches.json
+    ("D:/Work/paced", "refs/heads/master x refs/heads/master y", False),
+    ("D:/Work/unqueued", "refs/heads/main x refs/heads/main y", False),
+    ("D:/Work/paced", "abc123 onbranch refs/heads/main y", True),           # push_schedule's sha:refs/heads/main
+    ("D:/Work/paced", "abc123 elsewhere refs/heads/main y", False),         # a sha not on master
+    ("D:/Work/paced", "abc123 onbranch refs/heads/other y", False),
+])
+def test_gitguard_pre_push(tmp_path, repo, ref, ok):
+    sched, branches = guard_fixture(tmp_path)
+    on_master = lambda _repo, sha, branch: sha == "onbranch" and branch == "master"  # noqa: E731
+    assert gitguard.decide("pre-push", AGENT, repo, sched, [ref], branches=branches, ancestor=on_master)[0] is ok
+
+
+def test_gitguard_markers_case_and_prefix():
+    assert gitguard.agent_marker({"T3CODE_THREAD_ID": "x", "PATH": "y"}, ["t3code_"]) == "T3CODE_THREAD_ID"
+    assert gitguard.agent_marker({"PATH": "y"}, ["CLAUDECODE"]) is None
+
+
+def test_goals_check_pairs_headings_with_tasks():
+    tasks = {"a": {"status": "todo"}, "b": {"status": "done"}, "c": {"status": "running"}}
+    text = "# Goals\n\n## 1. Do A [task: a]\nprose\n## 2. Old B [task: b]\n## 3. Free text\n## 4. Gone [task: z]\n"
+    assert taskgraph.goals_check(tasks, text) == [
+        "goals.md: heading for b (done): pop it",
+        "goals.md: heading for z (not in tasks.json): pop it",
+        "goals.md: no heading for live task c",
+        "goals.md: 1 headings carry no [task: id] tag",
+    ]
