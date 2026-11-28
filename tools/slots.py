@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from stackconfig import CFG
+from stalelock import break_stale
 
 ROOT = Path(os.environ.get("SLOTS_DIR", CFG["slots_dir"]))
 LIMIT = {"light": 4, "medium": 2, "heavy": 1}
@@ -90,12 +91,8 @@ class _Mutex:
                 self.d.mkdir(parents=True)
                 return self
             except FileExistsError:
-                try:
-                    if time.time() - self.d.stat().st_mtime > 30:
-                        self.d.rmdir()
-                        continue
-                except OSError:
-                    pass
+                if break_stale(self.d, 30):
+                    continue
                 time.sleep(0.05)
         raise TimeoutError("slots mutex busy for 15 s")
 
@@ -113,9 +110,11 @@ def holders(root=ROOT, now=None):
     for f in (root / "slots").glob("*.json"):
         try:
             h = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            too_old = now - datetime.fromisoformat(h["start"]) > timedelta(minutes=2 * float(h["expected_min"]))
+            h["cls"], h["id"], h["ram_gb"]  # the fields status and decide read: missing ones skip the file
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"slots: skipping unreadable holder {f.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue
-        too_old = now - datetime.fromisoformat(h["start"]) > timedelta(minutes=2 * h["expected_min"])
         if pid_alive(h.get("pid")) is False or too_old:
             f.unlink(missing_ok=True)
             if h["cls"] == "heavy":

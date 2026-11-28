@@ -30,6 +30,8 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from stalelock import break_stale
+
 LEASE_H = 4.0
 
 
@@ -138,11 +140,7 @@ class locked:
                 os.close(os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
                 return self
             except FileExistsError:
-                try:
-                    if time.time() - self.lock.stat().st_mtime > 60:
-                        self.lock.unlink()
-                        continue
-                except FileNotFoundError:
+                if break_stale(self.lock, 60):
                     continue
                 if time.monotonic() > end:
                     raise SystemExit(f"{self.lock} is held; try again") from None
