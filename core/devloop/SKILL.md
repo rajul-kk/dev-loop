@@ -53,9 +53,9 @@ before reporting done check the work against it and say which applied.
 - After a goal that serves an ambition, re-state that ambition's confidence (`ambition <aid> <confidence>` records
   it with the date; say "medium, because ..."); if it drops to low, say so and decide with the owner whether to
   retire it (`retire <aid> "<their words>"`).
-- Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars, licences,
-  assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or quota compute beyond approved
-  runs, deleting their files, changes to their setup.
+- Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless delegated:
+  `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or quota
+  compute beyond approved runs, deleting their files, changes to their setup.
 
 ## The loop (every change; no step skipped or shortened; the report says which ran)
 

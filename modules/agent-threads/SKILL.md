@@ -53,5 +53,5 @@ Reply with: a table (id, file:line, finding, evidence, severity, smallest fix), 
 - Work another agent wrote goes through the whole loop, with a fresh review by a model that did not write it.
 - File ownership between agents is logged in `context.md`.
 - Plans: the triage agent may propose or scan; work goes ahead only where the main agent and it agree; bars stay
-  the owner's.
+  the owner's, except delegated bars (`gate` step 4: both reviewers, blind, the stricter one).
 - Tally per delegation in `context.md`: task, agent, outcome, findings confirmed/declined, rework needed.
