@@ -1,8 +1,8 @@
 """Claude Code hooks for the dev loop (settings.json runs `python hooks.py <name>` with the event JSON on stdin).
 
 - session         SessionStart: puts `loop.py status` (tasks, jobs, RAM, timer, memory lint) into the context.
-- bash-guard      PreToolUse Bash|PowerShell: denies any hand-run `git push`, `git remote add|set-url` or
-                  `gh repo create`, and (1) a heredoc fed to python/sed/perl/node whose body holds a backslash
+- bash-guard      PreToolUse Bash|PowerShell: with config `block_hand_pushes`, denies any hand-run `git push`,
+                  `git remote add|set-url` or `gh repo create` in any repo; always denies (1) a heredoc fed to python/sed/perl/node whose body holds a backslash
                   (code-lints L15: the shells re-read the escapes) and (2) `git commit` / `git push` touching a repo
                   the commit queue owns (the repos come from the queue's plan.json files; commits go through
                   queue.py, which the timer paces and pushes).
@@ -25,7 +25,7 @@ MEMORY_DIRS = (Path(CFG["memory_dir"]).name, r"\memory" + "\\", "/memory/")
 # the tool must be the command word: `cat > patch.py <<EOF` copies text verbatim and is fine
 HEREDOC = re.compile(r"(?:^|[\s;&|(])(python3?|py|sed|perl|node)(?:\.exe)?\s[^\n]*<<-?\s*(['\"]?)(\w+)\2", re.MULTILINE)
 GIT_WRITE = re.compile(r"\bgit\b(?:\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+))?(?:\s+-c\s+\S+)*\s+(commit|push)\b")
-# pushing is the timer's and push_schedule's job (paused by the owner 26 Nov): never by hand, in any repo
+# config block_hand_pushes: pushes are the schedulers' job only, never by hand, in any repo
 HAND_PUSH = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+(push|remote\s+(add|set-url))\b|\bgh\s+repo\s+create\b")
 # skipping or redirecting git hooks would bypass gitguard.py, the git-side copy of these rules
 SKIP_HOOKS = re.compile(r"\bgit\b[^\n;&|]*(\s--no-verify\b|core\.hooksPath(=|\s+[^\s-]))", re.IGNORECASE)
@@ -85,7 +85,7 @@ def bash_guard(event, repos=None):
         return deny(f"Blocked by the L15 hook: a heredoc fed to {tool} contains a backslash, which the shells re-read "
                     "(Windows paths and \\n arrive changed). Write the script or text with the Write/Edit tool and "
                     "run the file instead.")
-    if HAND_PUSH.search(cmd):
+    if CFG["block_hand_pushes"] and HAND_PUSH.search(cmd):
         return deny("Blocked by the push hook: pushes and remotes are the schedulers' job, never by hand (the "
                     "commit-queue skill). Queue the commit with queue.py instead.")
     if SKIP_HOOKS.search(cmd):

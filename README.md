@@ -32,11 +32,14 @@ Then copy `LOCAL.example.md` to `LOCAL.md` and fill it in.
 
 | Rule | Skill asks | Hook or tool enforces |
 |---|---|---|
-| no hand commits or pushes in queued repos, no new remotes | `commit-queue` | `hooks.py bash-guard` (Bash and PowerShell, Claude Code) and `gitguard.py` as git pre-commit/pre-push hooks (every harness; acts only in agent shells) |
+| no hand commits or pushes in queued repos (and, with `block_hand_pushes`, no hand push or new remote anywhere) | `commit-queue` | `hooks.py bash-guard` (Bash and PowerShell, Claude Code) and `gitguard.py` as git pre-commit/pre-push hooks (every harness; acts only in agent shells) |
 | no skipping git hooks | `ALWAYS.md` | `hooks.py bash-guard` refuses `--no-verify` and `core.hooksPath` writes |
 | no backslash-bearing heredocs fed to interpreters | lint L15 | `hooks.py bash-guard` |
 | memory and skills don't drift into copies | `devloop` | `memlint.py`, `skillcheck.py`, in the session status |
 | each loop step really ran | `review-round` | `receipts.py`, checked by the commit queue |
+
+The guards stop honest mistakes, not a determined agent: one that sets `GIT_INDEX_FILE` or clears its
+environment can get past gitguard. Treat them as a seatbelt, not a lock.
 
 ## Not included
 

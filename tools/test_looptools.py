@@ -290,7 +290,8 @@ REPOS = ["d:/work/proj/repo-a", "d:/work/repob"]
     ("git config --get core.hookspath", "D:/Work/unqueued", None),                    # a read is fine
     ("git config core.hooksPath .nohooks", "D:/Work/unqueued", "queue"),
 ])
-def test_bash_guard(cmd, cwd, blocked):
+def test_bash_guard(cmd, cwd, blocked, monkeypatch):
+    monkeypatch.setitem(hooks.CFG, "block_hand_pushes", True)
     out = hooks.bash_guard({"tool_input": {"command": cmd}, "cwd": cwd}, repos=REPOS)
     if blocked is None:
         assert out is None
@@ -540,3 +541,10 @@ def test_lint_ids_retire_and_prune(tmp_path):
     assert "Retired" in (tmp_path / "lints-retired.md").read_text(encoding="utf-8")
     assert memlint.next_id("L", tmp_path) == "L5"                             # the retired id stays taken
     assert memlint.repeated_ids(tmp_path) == []
+
+
+def test_hand_pushes_allowed_unless_configured(monkeypatch):
+    monkeypatch.setitem(hooks.CFG, "block_hand_pushes", False)
+    assert hooks.bash_guard({"tool_input": {"command": "git push origin main"}, "cwd": "D:/Work/unqueued"}, repos=[]) is None
+    out = hooks.bash_guard({"tool_input": {"command": "git push"}, "cwd": "D:/Work/RepoB"}, repos=["d:/work/repob"])
+    assert "queue.py" in out["hookSpecificOutput"]["permissionDecisionReason"]   # a queued repo stays guarded
