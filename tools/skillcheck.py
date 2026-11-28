@@ -4,7 +4,8 @@ Problems found:
 - a skill folder without SKILL.md, or whose frontmatter lacks `name` (equal to the folder) or `description`;
 - an installed skill (every core skill, plus the config's `modules`) that a harness skills folder lacks, holds as a
   real folder (a copy drifts), or links to somewhere else; a dangling link in a harness folder;
-- a skill named in devloop's router table (`name` in backticks in the Skill column) that does not exist;
+- a skill named in devloop's router table (`name` in backticks in the Skill column) that does not exist, and a
+  skill on disk that devloop never names in backticks (no loop step would run it);
 - no LOCAL.md beside core/ (the skills read their machine and owner values from it).
 Paths come from stackconfig (`skills_dir`, `harness_skill_dirs`, `modules`). Cost: a few small files, under 0.1 s.
 
@@ -79,9 +80,13 @@ def check(root=None, harnesses=None, modules=None):
         out += [f"{p}: dangling link" for p in sorted(h.iterdir()) if os.path.lexists(p) and not p.exists()]
     router = on_disk.get("devloop")
     if router and (router / "SKILL.md").exists():
-        for n in sorted(set(re.findall(r"\|[^|\n]*\|\s*`([\w-]+)`", (router / "SKILL.md").read_text(encoding="utf-8")))):
+        text = (router / "SKILL.md").read_text(encoding="utf-8")
+        for n in sorted(set(re.findall(r"\|[^|\n]*\|\s*`([\w-]+)`", text))):
             if n not in on_disk:
                 out.append(f"devloop names skill {n!r}, which does not exist")
+        named = set(re.findall(r"`([\w-]+)`", text))
+        out += [f"{n}: devloop never names it, so no loop step runs it" for n in on_disk
+                if n != "devloop" and n not in named]
     return out
 
 

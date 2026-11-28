@@ -334,7 +334,8 @@ def _stack(tmp_path):
     root = tmp_path / "skills"
     for part, n in (("core", "devloop"), ("core", "gate"), ("modules", "jobs")):
         (root / part / n).mkdir(parents=True)
-        (root / part / n / "SKILL.md").write_text(f"---\nname: {n}\ndescription: d\n---\n", encoding="utf-8")
+        steps = "| 1 | plan | `gate` |\n| - | jobs | `jobs` |\n" if n == "devloop" else ""
+        (root / part / n / "SKILL.md").write_text(f"---\nname: {n}\ndescription: d\n---\n{steps}", encoding="utf-8")
     (root / "LOCAL.md").write_text("x", encoding="utf-8")
     acct = tmp_path / "acct"
     (acct / "skills").mkdir(parents=True)
@@ -376,6 +377,14 @@ def test_skillcheck_flags_unknown_module_and_missing_local(tmp_path):
     (root / "LOCAL.md").unlink()
     found = skillcheck.check(root, [], ["nope"])
     assert any("module 'nope'" in f for f in found) and any("LOCAL.md" in f for f in found)
+
+
+def test_skillcheck_flags_a_skill_devloop_never_names(tmp_path):
+    import skillcheck
+    root, _acct, _cfg = _stack(tmp_path)
+    (root / "core" / "orphan").mkdir()
+    (root / "core" / "orphan" / "SKILL.md").write_text("---\nname: orphan\ndescription: d\n---\n", encoding="utf-8")
+    assert skillcheck.check(root, [], []) == ["orphan: devloop never names it, so no loop step runs it"]
 
 
 # ---- task claims ----
