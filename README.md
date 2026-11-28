@@ -85,11 +85,8 @@ the harness has them, git hooks everywhere else, and the always-on block in each
 
 ## Credits
 
-- [YasirKhan36/Ystack](https://github.com/YasirKhan36/Ystack) (MIT): the ideas behind `handoff`, repro-first bug
-  fixes, the review round's loop mode, and an installer with preview and rollback plus a validator. No code copied.
-  Ystack credits its own sources: [Superpowers](https://github.com/obra/superpowers) (Jesse Vincent),
-  [Matt Pocock's skills](https://github.com/mattpocock/skills) and [TStack](https://github.com/t3dotgg/tstack)
-  (Theo Browne); repro-first and the review loop reached us through it.
+- [TStack](https://github.com/t3dotgg/tstack) (Theo Browne): the ideas behind `handoff`, repro-first bug fixes,
+  the review round's loop mode, and an installer with preview and rollback plus a validator. No code copied.
 - [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT): the lean-code rules and the
   `/ponytail-*` commands the loop calls. Not bundled.
 - [caldoai/skills](https://github.com/caldoai/skills) (MIT, copyright Maze): the `untangle-codebase` skill devloop's

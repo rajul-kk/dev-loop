@@ -19,7 +19,7 @@ LOCAL names the second reviewer and the triage agent; `agent-threads` says how t
 - The same pass checks the quality bars (below) and the lints: `memlint.py lints`, the code-lint topic files for
   the topics the change touches, and the architecture lints. Each bar and each lint hit is a table row.
 
-**Modes** (the loop mode follows YasirKhan36/Ystack's `council`):
+**Modes** (the loop mode follows TStack, t3dotgg/tstack):
 
 | Mode | How | Use for |
 |---|---|---|

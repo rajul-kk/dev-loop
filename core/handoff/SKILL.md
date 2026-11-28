@@ -5,7 +5,7 @@ description: Write a self-contained handoff brief so another session, thread or 
 
 # Handoff
 
-A brief the next reader can act on without this conversation. Idea from YasirKhan36/Ystack's `handoff`
+A brief the next reader can act on without this conversation. Idea from TStack (t3dotgg/tstack)
 (28 Nov 2026). It complements `context.md` (the log); the brief is the current state, rewritten each time.
 
 ## Where
