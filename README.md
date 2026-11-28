@@ -26,7 +26,7 @@ session: say "use devloop" at the start of a goal.
 | 0-1 | list the lints that apply, plan | `devloop` | "Lints applied: ..." in the notes |
 | 2 | write under the ponytail rules; a bug fix starts with a failing repro | `devloop` | the smallest change, with tests |
 | 3 | own review, lean review, a review by another model, triage ledger | `review-round`, `agent-threads` | findings with severity and outcome |
-| 4 | untangle the code the change touched | `untangle-codebase` (third-party) | fewer hidden and needless links |
+| 4 | untangle the code the change touched | `untangle-codebase` (caldoai/skills) | fewer hidden and needless links |
 | 5 | add or widen lints, prune once per gate | `devloop` | a lint list that learns and stays short |
 | 6-8 | last review, tests, receipts | `review-round` | proof each step ran |
 | 9 | commit through a queue | `commit-queue` | paced commits, no hand pushes |
@@ -80,7 +80,7 @@ the harness has them, git hooks everywhere else, and the always-on block in each
 | Piece | Why | What to do |
 |---|---|---|
 | The commit queue and push scheduler (`queue.py`, `timer.py`, `push_schedule.py`) | the author's own programs, not published | the `commit-queue` module and `receipts.py`'s queue check describe them; skip that module, or point it at your own scheduler |
-| `untangle-codebase` (devloop step 4) | third-party skill, not ours to publish | install your own copy as `core/untangle-codebase/` (gitignored) or point step 4 at another refactor skill; until then `skillcheck.py` reports it missing |
+| `untangle-codebase` (devloop step 4) | from [caldoai/skills](https://github.com/caldoai/skills) (MIT), kept upstream | copy its `skills/untangle-codebase/` to `core/untangle-codebase/` (gitignored), with `disable-model-invocation: false` so agents can start it, or point step 4 at another refactor skill; until then `skillcheck.py` reports it missing |
 | The ponytail plugin | third-party, installed per harness | the loop expects it for all code writing and review (devloop's Ponytail section); without a plugin system, point LOCAL's Tools table at its `skills/ponytail/SKILL.md` |
 
 ## Credits
@@ -92,7 +92,8 @@ the harness has them, git hooks everywhere else, and the always-on block in each
   (Theo Browne); repro-first and the review loop reached us through it.
 - [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT): the lean-code rules and the
   `/ponytail-*` commands the loop calls. Not bundled.
-- `untangle-codebase`: a third-party skill, credited to its authors; not bundled.
+- [caldoai/skills](https://github.com/caldoai/skills) (MIT, copyright Maze): the `untangle-codebase` skill devloop's
+  step 4 runs. Not bundled; the loop's own rules for that step are in devloop.
 
 ## Licence
 
