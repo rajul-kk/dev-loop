@@ -47,6 +47,7 @@ Gate ids and the folder format to copy (skill `gate`), if you run gated experime
 | ci-logs / ci-rerun | e.g. `gh run view --log` / `gh run rerun` |
 | thread-read / thread-send / thread-wait |  |
 | job-wait |  |
+| ponytail rules | e.g. the plugin, or a path to its `skills/ponytail/SKILL.md` |
 
 ## Machine (module `jobs`)
 
