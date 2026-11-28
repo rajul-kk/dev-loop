@@ -49,6 +49,9 @@ The commit queue's own scheduler (`queue.py`, `timer.py`) and the push scheduler
 `core/untangle-codebase/` (gitignored), or point step 4 at your own refactor skill. Until then `skillcheck.py`
 reports it as missing.
 
+Optional: the ponytail plugin (DietrichGebert/ponytail) for lean reviews; the skills name its commands
+"where installed" and work without it.
+
 Licence: MIT (`LICENSE`).
 
 Ideas taken from YasirKhan36/Ystack (MIT): `handoff`, repro-first fixes, the review loop mode, an installer with
