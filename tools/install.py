@@ -166,7 +166,9 @@ def instructions_plan(cfg, root):
         if not f.parent.exists():
             continue
         cur = f.read_text(encoding="utf-8") if f.exists() else ""
-        if BEGIN in cur and END in cur:
+        if (BEGIN in cur) != (END in cur):
+            raise SystemExit(f"{f}: has only one of the devstack markers; restore or delete the block by hand")
+        if BEGIN in cur:
             new = cur[:cur.index(BEGIN)] + block + cur[cur.index(END) + len(END):].lstrip("\n")
         else:
             new = cur.rstrip("\n") + ("\n\n" if cur.strip() else "") + block
@@ -174,6 +176,21 @@ def instructions_plan(cfg, root):
         if s:
             steps.append(s)
     return steps
+
+
+def setup_steps(steps, cfg, cfg_file, root):
+    """The config and LOCAL.md steps as ordinary recorded writes, so rollback undoes them too."""
+    out = []
+    for s in steps:
+        if s["do"] == "config":
+            mine = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else dict(cfg)
+            mine["modules"] = s["modules"]
+            s = {"do": "write", "what": "config", "path": s["path"], "text": json.dumps(mine, indent=1) + "\n"}
+        elif s["do"] == "local":
+            s = {"do": "write", "what": "local", "path": s["path"],
+                 "text": (root / "LOCAL.example.md").read_text(encoding="utf-8")}
+        out.append(s)
+    return out
 
 
 def apply(steps, backup):
@@ -256,15 +273,7 @@ def main(argv=None):
         return 0
     stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
     backup = STATE / f"backup-{stamp}"
-    for s in [s for s in steps if s["do"] in ("config", "local")]:
-        steps.remove(s)
-        if s["do"] == "config":
-            mine = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else dict(cfg)
-            mine["modules"] = s["modules"]
-            cfg_file.write_text(json.dumps(mine, indent=1) + "\n", encoding="utf-8")
-        else:
-            shutil.copy2(root / "LOCAL.example.md", s["path"])
-    done = apply(steps, backup)
+    done = apply(setup_steps(steps, cfg, cfg_file, root), backup)
     STATE.mkdir(parents=True, exist_ok=True)
     record = STATE / f"install-{stamp}.json"
     record.write_text(json.dumps({"time": stamp, "steps": done}, indent=1) + "\n", encoding="utf-8")

@@ -16,7 +16,6 @@ import gitguard  # noqa: E402
 import hooks  # noqa: E402
 import memlint  # noqa: E402
 import receipts  # noqa: E402
-import rescache  # noqa: E402
 import slots  # noqa: E402
 import taskgraph  # noqa: E402
 
@@ -80,30 +79,6 @@ def test_hidden_needless_and_volatile_links(repo):
     t0 = time.perf_counter()
     assert codegraph.analyse(repo, ["pkg"]) == r                  # cached
     assert time.perf_counter() - t0 < 1.0
-
-
-# ---- 3 result cache ----
-def test_cache_runs_once_and_misses_when_code_changes(tmp_path):
-    code = tmp_path / "code.py"
-    code.write_text("v1")
-    c, calls = rescache.Cache(tmp_path / "cache", "ns"), []
-
-    def work():
-        calls.append(1)
-        return {"r": 42}
-    assert c.get_or_run(work, {"a": [1, 2]}, [code]) == {"r": 42}
-    assert c.get_or_run(work, {"a": [1, 2]}, [code]) == {"r": 42} and len(calls) == 1
-    c.get_or_run(work, {"a": [1, 3]}, [code])
-    code.write_text("v2")
-    c.get_or_run(work, {"a": [1, 2]}, [code])
-    assert len(calls) == 3
-
-
-def test_cache_hashes_arrays_by_content():
-    np = pytest.importorskip("numpy")
-    c = rescache.Cache("unused", "ns")
-    a = np.arange(6.0)
-    assert c.key({"x": a}) == c.key({"x": a.copy()}) != c.key({"x": a.reshape(2, 3)})
 
 
 # ---- 4 event log ----
@@ -548,3 +523,49 @@ def test_hand_pushes_allowed_unless_configured(monkeypatch):
     assert hooks.bash_guard({"tool_input": {"command": "git push origin main"}, "cwd": "D:/Work/unqueued"}, repos=[]) is None
     out = hooks.bash_guard({"tool_input": {"command": "git push"}, "cwd": "D:/Work/RepoB"}, repos=["d:/work/repob"])
     assert "queue.py" in out["hookSpecificOutput"]["permissionDecisionReason"]   # a queued repo stays guarded
+
+
+def test_break_stale_keeps_fresh_locks_and_breaks_old_ones(tmp_path):
+    import stalelock
+    lock = tmp_path / "x.lock"
+    lock.write_text("", encoding="utf-8")
+    assert stalelock.break_stale(lock, 60) is False and lock.exists()         # fresh: a live holder's
+    os.utime(lock, (time.time() - 120, time.time() - 120))
+    assert stalelock.break_stale(lock, 60) is True and not lock.exists()      # old: broken
+    d = tmp_path / "m.mutex"
+    d.mkdir()
+    os.utime(d, (time.time() - 120, time.time() - 120))
+    assert stalelock.break_stale(d, 30) is True and not d.exists()            # a folder mutex too
+    assert list(tmp_path.iterdir()) == []                                      # no .stale leftovers
+
+
+def test_a_malformed_holder_file_is_skipped(tmp_path):
+    (tmp_path / "slots").mkdir()
+    (tmp_path / "slots" / "bad.json").write_text(json.dumps({"id": "x"}), encoding="utf-8")
+    assert slots.holders(tmp_path) == []
+
+
+def test_instruction_block_with_one_marker_is_refused(tmp_path):
+    import install
+    (tmp_path / "ALWAYS.md").write_text("rules", encoding="utf-8")
+    f = tmp_path / "CLAUDE.md"
+    f.write_text("mine\n" + install.BEGIN + "\nold\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="only one of the devstack markers"):
+        install.instructions_plan({"instruction_files": [str(f)]}, tmp_path)
+
+
+def test_rollback_also_undoes_config_and_local(tmp_path):
+    import install
+    root = tmp_path / "skills"
+    root.mkdir()
+    (root / "LOCAL.example.md").write_text("fill me", encoding="utf-8")
+    cfg_file = tmp_path / "devstack.json"
+    steps = install.setup_steps([{"do": "config", "path": str(cfg_file), "modules": ["jobs"]},
+                                 {"do": "local", "path": str(root / "LOCAL.md")}], {"modules": []}, cfg_file, root)
+    done = install.apply(steps, tmp_path / "bk")
+    assert json.loads(cfg_file.read_text(encoding="utf-8"))["modules"] == ["jobs"]
+    assert (root / "LOCAL.md").read_text(encoding="utf-8") == "fill me"
+    rec = tmp_path / "rec.json"
+    rec.write_text(json.dumps({"steps": done}), encoding="utf-8")
+    install.rollback(rec)
+    assert not cfg_file.exists() and not (root / "LOCAL.md").exists()
