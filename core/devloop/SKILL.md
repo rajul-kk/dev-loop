@@ -66,7 +66,7 @@ before reporting done check the work against it and say which applied.
 | 2 | Write the code, with tests. **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
 | 3 | Review round: my review, a second-model review, first-pass triage, ledger | `review-round` (other agents: `agent-threads`) |
 | 4 | Fix and untangle (mandatory; one pass per gate over the code it touched) | `untangle-codebase` |
-| 5 | Add lints (may be none): each new bug class or near-miss into its code-lint topic file or the architecture lints, with origin and `Predicted: ...; observed: ...` | `devloop` |
+| 5 | Add lints (may be none): each new bug class or near-miss into its code-lint topic file or the architecture lints, with origin and `Predicted: ...; observed: ...`, under the id `memlint.py next L\|A` prints; widen an existing lint before adding one. Once per gate, `memlint.py prune`: merge near-duplicates, `retire <id> "<why>"` what no longer applies, add "Enforced by" where a tool or hook really checks it; an uncited lint is a candidate, not a verdict | `devloop` |
 | 6 | Last review (`/code-review low` or a focused re-read; claim check on any README or write-up) | `review-round` |
 | 7 | Tests: lint and test suite green (LOCAL lists per-repo suites) | `devloop` |
 | 8 | Receipts for steps 3, 4, 6 | `review-round` |
