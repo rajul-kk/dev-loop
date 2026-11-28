@@ -16,6 +16,7 @@ DEFAULTS = {
     "account_dirs": [str(HOME / ".claude")],                  # Claude config dirs whose projects/*/memory/MEMORY.md copy INDEX.md
     "commit_schedule": str(HOME / ".commit_schedule"),        # commit-queue module (queue.py, timer.py, plan.json)
     "push_schedule": str(HOME / ".push_schedule"),            # push scheduler (branches.json)
+    "lint_logs": [],                                          # files memlint prune counts lint citations in
     "events_log": str(HOME / ".devstack" / "events.jsonl"),
     "slots_dir": str(HOME / ".devstack" / "locks"),
     "tasks": "",                                              # default tasks.json for `loop.py status`

@@ -323,7 +323,7 @@ def test_lint_table_is_derived_from_the_entries(tmp_path):
     (tmp_path / "architecture-lints.md").write_text("- **A1 Arch.** Text.\n", encoding="utf-8")
     (tmp_path / "code-lints-io.md").write_text("- **L3 Three.** Text.\n", encoding="utf-8")   # a topic file
     c, t3, a = "code-lints.md", "code-lints-io.md", "architecture-lints.md"
-    assert memlint.lint_entries(tmp_path) == [("L3", "Three", "manual", t3), ("L2", "Two", "ruff `X1`", c),
+    assert [e[:4] for e in memlint.lint_entries(tmp_path)] == [("L3", "Three", "manual", t3), ("L2", "Two", "ruff `X1`", c),
                                               ("L1", "One", "manual", c), ("L1", "Again", "manual (review)", c),
                                               ("A1", "Arch", "manual", a)]
     (tmp_path / "INDEX.md").write_text("- lints (L1-L3, A1-A1)\n", encoding="utf-8")
@@ -520,3 +520,23 @@ def test_goals_check_pairs_headings_with_tasks():
         "goals.md: no heading for live task c",
         "goals.md: 1 headings carry no [task: id] tag",
     ]
+
+
+def test_lint_ids_retire_and_prune(tmp_path):
+    (tmp_path / "code-lints-io.md").write_text(
+        "## Io\n- **L1 Text files name their encoding.** Body. Enforced by ruff `PLW1514`.\n"
+        "- **L2 Shell heredocs break on escaping.** Body; hooks.py denies it.\n"
+        "- **L3 Heredocs in shells break escaping.** Body.\n- **L4 Old rule.** Body.\n", encoding="utf-8")
+    (tmp_path / "architecture-lints.md").write_text("- **A1 Arch.** Text.\n", encoding="utf-8")
+    log = tmp_path / "context.md"
+    log.write_text("Lints applied: L1, L2, A1.\n", encoding="utf-8")
+    found = memlint.prune(tmp_path, logs=[log])
+    assert "merge?: L2 and L3 have near-identical titles" in found
+    assert any(f.startswith("tag: L2 ") for f in found)                       # names hooks.py, no Enforced by
+    assert [f.split(" (")[0] for f in found if f.startswith("uncited")] == [
+        "uncited: L3 Heredocs in shells break escaping", "uncited: L4 Old rule"]   # L1 is enforced, L2/A1 cited
+    assert memlint.retire("L4", "merged into L1", tmp_path).startswith("L4 moved")
+    assert "L4" not in (tmp_path / "code-lints-io.md").read_text(encoding="utf-8")
+    assert "Retired" in (tmp_path / "lints-retired.md").read_text(encoding="utf-8")
+    assert memlint.next_id("L", tmp_path) == "L5"                             # the retired id stays taken
+    assert memlint.repeated_ids(tmp_path) == []
