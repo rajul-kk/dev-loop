@@ -9,7 +9,12 @@ unexpired claim. An expired claim (the agent died or forgot) can be taken over, 
 your own; `done`, `drop` and `release` end it. Writes are atomic under a lock file, so two agents claiming at once
 cannot both win.
 
-CLI: python taskgraph.py <tasks.json> next | blocked | check | claims
+Order and parallelism: "deps" chain tasks; an optional "uses": [resource] list (e.g. "heavy", "reviewer",
+"file:bench/build.py") marks what a task holds while it runs. `plan [aid]` prints the live tasks in waves (wave 1 is
+startable now, wave 2 once wave 1 is done, ...), the free (unclaimed, ready) ones, and which tasks in a wave share a
+resource and so run one after another.
+
+CLI: python taskgraph.py <tasks.json> next | blocked | check | claims | plan [aid]
                          | claim <id> <agent> [hours=4] | renew <id> <agent> [hours=4] | release <id> <agent>
                          | done <id> [agent] | drop <id> [agent] | start <id>
                          | ambitions | ambition <aid> <high|medium|low> [what] | retire <aid> <why> | serve <id> <aid>
@@ -231,6 +236,28 @@ def ready(tasks):
             and all(tasks.get(d, {}).get("status") == "done" for d in v.get("deps", []))]
 
 
+def waves(tasks):
+    """Live (todo or running) tasks in waves: each wave can start once the waves before it are done; tasks that wait
+    on a dropped or unknown dep, or on a cycle, are returned as stuck."""
+    left = [t for t, v in tasks.items() if v.get("status", "todo") in ("todo", "running")]
+    done = {t for t, v in tasks.items() if v.get("status") == "done"}
+    out = []
+    while wave := [t for t in left if all(d in done for d in tasks[t].get("deps", []))]:
+        out.append(wave)
+        done |= set(wave)
+        left = [t for t in left if t not in wave]
+    return out, left
+
+
+def clashes(tasks, wave):
+    """{resource: [tasks]} for resources (a task's "uses" list) that two or more tasks of one wave share."""
+    users = {}
+    for t in wave:
+        for r in tasks[t].get("uses", []):
+            users.setdefault(r, []).append(t)
+    return {r: ts for r, ts in users.items() if len(ts) > 1}
+
+
 def blocked(tasks):
     """{task: [unfinished deps]} for todo tasks that cannot start, plus how many tasks each unfinished task holds up
     (directly or through others), so the bottleneck is visible."""
@@ -291,6 +318,18 @@ def main(argv):
     elif cmd == "next":
         for t in ready(tasks):
             print(f"{t} [{tasks[t].get('owner', 'agent')}]: {tasks[t].get('what', '')}")
+    elif cmd == "plan":
+        only = {t for t, v in tasks.items() if argv[2] in v.get("serves", [])} if len(argv) > 2 else set(tasks)
+        ws, stuck = waves(tasks)
+        for i, w in enumerate(ws, 1):
+            w = [t for t in w if t in only]
+            if w:
+                free = [t for t in w if tasks[t].get("status", "todo") == "todo" and not claim_state(tasks[t])]
+                print(f"wave {i}: {', '.join(w)}" + (f" | free now: {', '.join(free)}" if i == 1 and free else ""))
+                for r, ts in clashes(tasks, w).items():
+                    print(f"    not in parallel ({r}): {', '.join(ts)}")
+        if stuck := [t for t in stuck if t in only]:
+            print("stuck (dropped/unknown dep or cycle, re-plan):", ", ".join(stuck))
     elif cmd == "blocked":
         waits, holds = blocked(tasks)
         for t, w in waits.items():

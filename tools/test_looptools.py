@@ -34,6 +34,16 @@ def test_ready_and_bottlenecks():
     assert holds["b"] == 2 and holds["c"] == 1 and holds["x"] == 1        # b holds up c and (through c) d
 
 
+def test_plan_waves_and_shared_resources():
+    t = tasks()
+    t["b"]["uses"] = t["x"]["uses"] = ["heavy"]
+    t["y"] = {"deps": ["gone"]}
+    t["gone"] = {"deps": [], "status": "dropped"}
+    waves, stuck = taskgraph.waves(t)
+    assert waves == [["b", "x"], ["c"], ["d"]] and stuck == ["y"]       # running x starts in wave 1 beside b
+    assert taskgraph.clashes(t, waves[0]) == {"heavy": ["b", "x"]}       # same resource: not in parallel
+
+
 def test_cycles_and_unknown_deps_are_reported():
     t = tasks()
     t["a"]["deps"] = ["c"]
