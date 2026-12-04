@@ -1,15 +1,4 @@
-"""Claude Code hooks for the dev loop (settings.json runs `python hooks.py <name>` with the event JSON on stdin).
-
-- session         SessionStart: puts `loop.py status` (tasks, jobs, RAM, timer, memory lint) into the context.
-- bash-guard      PreToolUse Bash|PowerShell: with config `block_hand_pushes`, denies any hand-run `git push`,
-                  `git remote add|set-url` or `gh repo create` in any repo; always denies (1) a heredoc fed to python/sed/perl/node whose body holds a backslash
-                  (code-lints L15: the shells re-read the escapes) and (2) `git commit` / `git push` touching a repo
-                  the commit queue owns (the repos come from the queue's plan.json files; commits go through
-                  queue.py, which the timer paces and pushes).
-- memory-check    PostToolUse Edit|Write: after a write under a memory folder, runs memlint and puts any drift into
-                  the context.
-A hook that fails prints to stderr and exits 0, so a broken hook never blocks work.
-"""
+"""Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check (behaviour: README.md)."""
 import json
 import re
 import sys

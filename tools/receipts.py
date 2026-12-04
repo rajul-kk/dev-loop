@@ -1,11 +1,4 @@
-"""Step receipts: proof that a loop step ran on the exact content being committed.
-
-A receipt is one JSON line in receipts.jsonl: {t, step, repo, blobs: {path: git blob hash}} (or {skip: reason} when
-the owner skipped the step). Receipts are keyed by content, so editing a file after its review leaves the new content
-unreceipted; `missing()` is what queue.py asks before queueing.
-
-Rule checked (dev-loop-workflow.md): the content queued has a `last-review` receipt; each path has `review` and
-`untangle` receipts (any content) within the last WINDOW_DAYS. A skip receipt for the step counts.
+"""Step receipts: proof that a loop step ran on the exact content being committed (behaviour: README.md).
 
 CLI (repo root): python receipts.py <review|untangle|last-review> <path> [...]
                  python receipts.py skip <step> "<owner's words>" <path> [...]

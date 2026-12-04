@@ -1,8 +1,4 @@
-"""Break a lock (file or folder) left by a crashed holder without deleting a lock a live holder just took.
-
-The stale lock is first renamed to a unique name, so only one waiter can win it; the winner deletes it only if it is
-still the old one (same mtime), and otherwise puts it back. Used by taskgraph's file lock and slots' folder mutex.
-"""
+"""Break a lock left by a crashed holder without deleting one a live holder just took."""
 import os
 import time
 from pathlib import Path

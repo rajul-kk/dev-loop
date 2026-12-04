@@ -1,12 +1,4 @@
-"""Append-only event log shared by every job, scheduler and session: one JSON line per event.
-
-    from eventlog import emit
-    emit("g92e", "start", kit="ihp", pid=1234)
-
-Fields: t (local time, seconds), job, event, plus any details. `state()` gives the last event of every job, so after a
-crash, a context compaction or a reboot one call shows what was running and how it ended. Reads only the file's last
-`tail_bytes` (default 1 MB), so a call stays fast however long the log gets; the file rotates to events.1.jsonl at
-5 MB. Appends of one short line are atomic enough on local disks for several writers.
+"""Append-only event log shared by every job, scheduler and session (behaviour: README.md).
 
 CLI: python eventlog.py state | tail [n] | emit <job> <event> [key=value ...]
 """

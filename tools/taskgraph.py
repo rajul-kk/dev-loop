@@ -1,31 +1,10 @@
-"""Task dependency graph for the agent loop: which goal steps can run now, and what each blocked one waits on.
-
-tasks.json: {"tasks": {id: {"deps": [ids], "status": "todo" | "running" | "done" | "dropped", "what": "..."}}}.
-A task is ready when it is todo and every dep is done (a dropped dep blocks it: re-plan). Pure stdlib, one small JSON.
-
-Claims: an agent that works on a task claims it first, so other agents leave it alone (reviewers only read and
-never claim). `claim` sets status running and "claim": {agent, at, until}; it is refused while another agent holds an
-unexpired claim. An expired claim (the agent died or forgot) can be taken over, and `check` lists it. `renew` extends
-your own; `done`, `drop` and `release` end it. Writes are atomic under a lock file, so two agents claiming at once
-cannot both win.
-
-Order and parallelism: "deps" chain tasks; an optional "uses": [resource] list (e.g. "heavy", "reviewer",
-"file:bench/build.py") marks what a task holds while it runs. `plan [aid]` prints the live tasks in waves (wave 1 is
-startable now, wave 2 once wave 1 is done, ...), the free (unclaimed, ready) ones, and which tasks in a wave share a
-resource and so run one after another.
+"""Task graph for the agent loop: order, claims, waves and ambitions (tasks.json format: README.md).
 
 CLI: python taskgraph.py <tasks.json> next | blocked | check | claims | plan [aid]
                          | claim <id> <agent> [hours=4] | renew <id> <agent> [hours=4] | release <id> <agent>
                          | done <id> [agent] | drop <id> [agent] | start <id>
                          | ambitions | ambition <aid> <high|medium|low> [what] | retire <aid> <why> | serve <id> <aid>
                          | goals <goals.md>
-
-goals.md holds the prose of each goal under a heading tagged `[task: <id>]`; tasks.json owns status, order and
-claims. `goals` lists headings whose task is done, dropped or unknown (pop them) and live tasks with no heading.
-
-Ambitions: {"ambitions": {aid: {what, confidence, checked, status?: "retired"}}} beside "tasks"; a goal serves an
-ambition through its "serves": [aid] list. An ambition is hashed out over time into the goals that serve it; its
-state (needs-hash-out, in-progress, goals-done, retired) is derived from those goals, never stored.
 """
 import json
 import os
@@ -64,9 +43,7 @@ CONFIDENCE = ("high", "medium", "low")
 
 
 def ambition_view(doc):
-    """{ambition id: {what, confidence, state, goals: [task ids], done, total}}. A task serves an ambition through
-    its "serves" list. state: retired (the owner retired it), needs-hash-out (no live goal serves it yet), goals-done
-    (every goal done: add the next goals or ask the owner whether it is achieved), in-progress."""
+    """{ambition id: {what, confidence, state, goals, done, total}}; states are listed in README.md."""
     tasks, out = doc["tasks"], {}
     for aid, a in doc.get("ambitions", {}).items():
         goals = [t for t, v in tasks.items() if aid in v.get("serves", []) and v.get("status") != "dropped"]
@@ -298,6 +275,8 @@ def goals_check(tasks, text):
 
 
 def main(argv):
+    if len(argv) < 2:
+        raise SystemExit(__doc__)
     path, cmd = argv[0], argv[1]
     tasks = load(path)
     if cmd == "check":

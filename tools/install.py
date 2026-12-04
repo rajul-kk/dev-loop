@@ -1,18 +1,8 @@
 """Install the skill stack: link the skills into each harness and add the hooks, with a record for rollback.
 
-    python install.py                 preview what would change (default; nothing is written)
-    python install.py --apply         make the changes and write a record to ~/.devstack/install-<time>.json
+    python install.py                 preview (nothing is written)
+    python install.py --apply         make the changes and record them
     python install.py --rollback REC  undo one recorded install
-
-Paths and the optional modules come from stackconfig (`~/.devstack.json`). With no config file, --apply writes one
-with the defaults (and `--modules`), and copies LOCAL.example.md to LOCAL.md if missing.
-- skills: every `core/*` and each configured `modules/<name>` is linked into every `harness_skill_dirs` folder that
-  exists (a junction on Windows, a symlink elsewhere). A real folder in the way is moved into the record's backup
-  folder; a link to somewhere else, or a dangling link into the skills folder, is replaced.
-- hooks: each `account_dirs/settings.json` gets SessionStart `hooks.py session`, PreToolUse (Bash|PowerShell)
-  `hooks.py bash-guard`, PostToolUse (Edit|Write) `hooks.py memory-check`; a matching entry is updated in place, and
-  the file is copied into the backup folder first.
-Running it twice changes nothing the second time.
 """
 import argparse
 import json

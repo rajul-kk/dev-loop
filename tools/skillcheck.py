@@ -1,15 +1,6 @@
-"""Skill-stack check: the skills folder (`core/` + `modules/`) is the one source, linked into every harness.
+"""Skill-stack check: the skills folder is complete and linked into every harness.
 
-Problems found:
-- a skill folder without SKILL.md, or whose frontmatter lacks `name` (equal to the folder) or `description`;
-- an installed skill (every core skill, plus the config's `modules`) that a harness skills folder lacks, holds as a
-  real folder (a copy drifts), or links to somewhere else; a dangling link in a harness folder;
-- a skill named in devloop's router table (`name` in backticks in the Skill column) that does not exist, and a
-  skill on disk that devloop never names in backticks (no loop step would run it);
-- no LOCAL.md beside core/ (the skills read their machine and owner values from it).
-Paths come from stackconfig (`skills_dir`, `harness_skill_dirs`, `modules`). Cost: a few small files, under 0.1 s.
-
-CLI: python skillcheck.py   (exit 1 if anything is found); loop.py status shows the count.
+CLI: python skillcheck.py   (exit 1 if anything is found)
 """
 import os
 import re

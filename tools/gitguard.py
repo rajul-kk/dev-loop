@@ -1,19 +1,7 @@
-"""Git-side guard for queued repos: agents commit only through the commit queue and push only what its plan allows.
+"""Git hooks for queued repos: agents commit only through the queue and push only what its plan allows.
 
-Installed by install.py as `.git/hooks/pre-commit` and `pre-push` in each guarded repo, so it holds for every agent
-in every harness (Claude Code, Codex, Gemini, anything that runs git), not only where harness hooks exist.
-- It acts only inside an agent's shell, recognised by an environment marker (stackconfig `agent_env_markers`,
-  prefixes such as CLAUDECODE, T3CODE_, CODEX_). A person committing in their own terminal is never blocked.
-- pre-commit: allowed when the commit queue makes it (git runs with GIT_INDEX_FILE = snapshot.index in the queue
-  folder or one of its subfolders, the queue's or a folder pacer's private index); otherwise refused with how to
-  queue it.
-- pre-push: allowed only for the branch pairs the repo's queue plan.json lists under "push" (empty
-  while pushing is paused) or the push scheduler's branches.json lists; otherwise refused.
-A guard that fails to run lets the git command through (it must never stop the queue's own commits); `check` shows
-what it would decide.
-
-    python gitguard.py pre-commit | pre-push <remote> <url>   (git calls these; pre-push reads refs on stdin)
-    python gitguard.py check                                   (prints the decision for this shell and repo)
+    python gitguard.py pre-commit | pre-push <remote> <url>   (git calls these)
+    python gitguard.py check                                   (the decision for this shell and repo)
 """
 import json
 import os

@@ -1,15 +1,4 @@
-"""Import graph and git co-change for a Python repo: the evidence the /untangle-codebase step asks for.
-
-- imports: module -> modules of the same repo it imports (ast, no code is run);
-- change counts and co-change: from `git log --name-only` over the last N commits;
-- hidden links: file pairs that changed together in >= `min_together` commits and share >= `min_share` of their
-  changes, with no import either way (something ties them that the code does not show);
-- needless links: an import between files that both change often but rarely together (shared commits <=
-  `max_needless_share` of the less-changed file's commits);
-- volatile imports: a non-test module importing one that changes at least twice as often (dependency direction);
-- import cycles.
-Results are cached per HEAD commit and working-tree state in <repo>/.git/codegraph.json, so a repeat call is one git
-call plus a JSON read.
+"""Import graph and git co-change for a Python repo (behaviour: README.md).
 
 CLI: python codegraph.py <repo> [--commits 400] [--paths src tests]
 """

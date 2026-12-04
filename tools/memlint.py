@@ -1,22 +1,6 @@
-"""Memory lint: finds drift in the memory files before it turns into a wrong rule.
+"""Memory lint: drift in the memory files and lint lists (behaviour: README.md).
 
-Checks:
-- copies: an INDEX.md line that differs from its copy in an account's MEMORY.md (same link title);
-- ranges: "L1-Lnn" / "A1-Ann" in INDEX.md or a MEMORY.md that does not match the last lint in code-lints.md /
-  architecture-lints.md;
-- duplicates: two memory files sharing a run of SHINGLE words (one rule written twice drifts; link instead).
-Links to memories not yet written are not errors (they mark memories worth writing).
-
-Cost: one pass over about 20 small files; shingles are hashed into one dict, O(total words).
-- repeated ids: one lint id used twice.
-`lints` prints the lint table (id, title, how it is enforced), built from the lint files each time.
-
-Keeping the list short (28 Nov 2026): `next L|A` prints the next free id (retired ids count, so none is reused);
-`prune [logs...]` lists lints no log cites, title pairs that may be one rule, and lints that name a tool but have no
-"Enforced by"; `retire <id> <why>` moves an entry to lints-retired.md, which reviews skip and id checks still read.
-Logs default to stackconfig `lint_logs` (the projects' context.md files).
-
-CLI: python memlint.py [--fix]   (exit 1 if anything is found; --fix first rewrites the MEMORY.md copies)
+CLI: python memlint.py [--fix]   (exit 1 if anything is found)
      python memlint.py lints | next L|A | prune [logs...] | retire <id> "<why>"
 """
 import re

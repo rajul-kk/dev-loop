@@ -1,12 +1,6 @@
-"""Everything the agent loop checks at the start of a step, in one call (one process, one tool call).
+"""Everything the agent loop checks at the start of a step, in one call.
 
-Sections: tasks (ready steps, student decisions open, bottlenecks), jobs (last event per job), machine (RAM, heavy
-lock, slot holders), timer (alive or not, per-folder commit progress), watches (armed or fired), memory (memlint.py's
-drift checks). Each section is read
-in-process from the other tools, so the whole call costs one Python start-up plus a few small file reads; a section
-that fails prints its error and the others still print.
-
-CLI: python loop.py status [--tasks <tasks.json>] [--json]   (default tasks file: stackconfig "tasks")
+CLI: python loop.py status [--tasks <tasks.json>] [--json]
 """
 import json
 import os

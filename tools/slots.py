@@ -1,16 +1,4 @@
-"""Job slots with a RAM budget: the counting semaphore behind the jobs skill (folder: stackconfig `slots_dir`).
-
-A job takes a slot of its class (light <= 4, medium <= 2, heavy <= 1 at once) and reserves its expected peak RAM.
-It starts only if
-- its class has a free slot,
-- the reservations of running jobs plus its own stay within the budget (physical RAM minus 4 GB for Windows, the IDE
-  and the schedulers),
-- free RAM now is at least its peak plus 2 GB (the scheduler doc's rule), and
-- for medium: no heavy job runs while free RAM is under 4 GB (the doc's rule).
-Holders are files in <slots_dir>/slots/<id>.json; a holder whose pid has exited, or which is older than twice its
-expected time, is stale and dropped. A heavy slot also creates <slots_dir>/heavy/owner.txt, the older convention
-other sessions check, and a heavy slot is refused while that directory exists. Every check is a few small files plus
-one Windows API call (no PowerShell), so a call takes milliseconds.
+"""Job slots with a RAM budget (behaviour: README.md).
 
 CLI: python slots.py status | acquire <job> <light|medium|heavy> <ram_gb> <expected_min> [pid] | release <id>
 """

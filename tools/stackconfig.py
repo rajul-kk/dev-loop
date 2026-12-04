@@ -1,9 +1,4 @@
-"""Local settings for the dev stack: `~/.devstack.json` (or the file in $DEVSTACK_CONFIG) over portable defaults.
-
-Every tool reads its paths from here, so the tools carry no one person's machine. The defaults live under the
-user's home; a person's own values (their drives, schedulers, accounts) go in the JSON file, which is never shared.
-Unknown keys in the file are an error (a typo would otherwise fall back to a default silently).
-"""
+"""Per-machine settings: `~/.devstack.json` (or $DEVSTACK_CONFIG) over portable defaults."""
 import json
 import os
 from pathlib import Path

@@ -1,0 +1,109 @@
+# Tools
+
+Small stdlib scripts behind the dev loop. Each file's docstring holds its one-line purpose and usage; this page holds
+the behaviour.
+
+| Tool | Job |
+|---|---|
+| `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
+| `taskgraph.py` | task graph: order, claims, waves, ambitions |
+| `slots.py` | job slots with a RAM budget |
+| `with_slot.sh` | run a command under a slot with a log (the caller detaches it) |
+| `eventlog.py` | append-only event log shared by jobs and sessions |
+| `receipts.py` | proof that a loop step ran on the content being committed |
+| `memlint.py` | drift checks for memory files and the lint lists |
+| `codegraph.py` | import graph and git co-change for untangle |
+| `skillcheck.py` | the skills folder is complete and linked into every harness |
+| `hooks.py`, `gitguard.py` | harness hooks and git hooks that enforce the hard rules |
+| `install.py` | link skills and add hooks, with rollback |
+| `stackconfig.py` | per-machine settings over portable defaults |
+| `stalelock.py`, `container_done.py` | helpers |
+
+## taskgraph.py
+
+`tasks.json`: `{"tasks": {id: {deps, status, what, serves?, uses?, claim?}}, "ambitions": {aid: {what, confidence, checked, status?}}}`.
+Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` are lists of ids or names.
+
+- **Ready:** a todo task whose deps are all done. A dropped dep blocks it until it is re-planned.
+- **Claims:** `claim` sets the task running with `{agent, at, until}` and is refused while another agent's claim is
+  live. `renew` extends your own; `done`, `drop` and `release` end it. An expired claim can be taken over;
+  `check` lists it. Reviewers only read and never claim. Writes are atomic under a lock file.
+- **Order and parallelism:** `deps` chain tasks; `uses` lists what a task holds while running (`heavy`,
+  `slot:medium`, `reviewer`, `file:<path>`). `plan [aid]` prints waves (wave 1 can start now; running tasks sit in
+  wave 1), "free now" (wave-1 tasks that are todo and unclaimed), and tasks in one wave that share a resource and
+  so should run one after another (advisory: nothing enforces it).
+- **Goals:** `goals.md` holds each goal's prose under a heading tagged `[task: <id>]`; `goals` lists headings to pop
+  and live tasks with no heading.
+- **Ambitions:** a task serves an ambition through `serves`. State is derived, never stored: retired,
+  needs-hash-out (no live goal), goals-done (every goal done), in-progress. Retirement is the one stored state
+  (`retire <aid> <why>`).
+
+## slots.py
+
+A job takes a slot of its class (light <= 4, medium <= 2, heavy <= 1 at once) and reserves its peak RAM. It starts
+only if its class has a free slot, all reservations fit in physical RAM minus 4 GB, free RAM now is at least its
+peak plus a margin (`SLOTS_MARGIN_GB`, default 2), and, for medium, no heavy job runs while free RAM is under
+`SLOTS_MEDIUM_MIN_FREE_GB` (default 4). The folder is `SLOTS_DIR` or the config's `slots_dir`. Holders are files in
+`slots/<id>.json`; one whose pid exited or that ran past twice its expected time is dropped. A heavy slot also
+creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
+
+## eventlog.py
+
+One JSON line per event in `EVENTLOG` (or the config's `events_log`): `t` (local time), `job`, `event`, plus
+details (`emit("g92e", "start", pid=1234)`). `state()` gives each job's last event in the current file, so after a
+crash or reboot one call shows what ran and how it ended. Reads only the last 1 MB; before an append, a file over
+5 MB is rotated to `<name>.1.jsonl`, so `state()` no longer sees jobs whose last event was before the rotation.
+
+## receipts.py
+
+A receipt is an event-log line with `job: "receipt"`, `event: <step>`, `repo` and `blobs: {path: git blob hash}`
+(plus `skip: reason` when the owner skipped the step). Only receipts from the last `WINDOW_DAYS` (3) count. Each
+path needs `review` and `untangle` receipts (any content) and a `last-review` receipt for the exact blob being
+queued, so an edit after the last review is unreceipted; a skip counts for its step. The commit queue warns on gaps.
+
+## memlint.py
+
+Finds INDEX.md lines that differ from an account's MEMORY.md copy (`--fix` rewrites those copies first), lint
+ranges ("L1-Lnn", "A1-Ann") that don't match the lint files, repeated lint ids, and two memory files sharing a run of words. Links to unwritten memories are not errors.
+`lints` prints the lint table; `next L|A` the next free id (retired ids stay taken); `prune [logs]` (default: the config's `lint_logs`) lists manual lints no log cites,
+likely duplicates and tool-named lints without "Enforced by"; `retire` moves one to `lints-retired.md`.
+
+## codegraph.py
+
+Imports (by `ast`, nothing runs) and co-change from the last `--commits` (400) commits. Reports hidden links (no
+import, changed together in >= 3 commits and >= 50% of the rarer file's changes), needless links (an import between
+files changed >= 3 times each but together in <= 25% of the rarer one's), volatile imports (a non-test module
+importing one that changes at least twice as often) and cycles. Cached in `.git/codegraph.json`, keyed by HEAD,
+`git status --porcelain` and the arguments, so a second edit to an already-dirty file can reuse a stale result.
+
+## skillcheck.py
+
+Flags a skill folder without a valid `SKILL.md`, an installed skill missing, copied or mislinked in a harness
+folder, a dangling link, a skill devloop names that doesn't exist or one devloop never names, and a missing
+`LOCAL.md`.
+
+## hooks.py and gitguard.py
+
+| Hook | Does |
+|---|---|
+| `hooks.py session` | puts `loop.py status` into the session context |
+| `hooks.py bash-guard` | denies a python/sed/perl/node heredoc holding a backslash (the shells re-read escapes), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
+| `hooks.py memory-check` | runs memlint after a write under a memory folder |
+| `gitguard.py` pre-commit, pre-push | in an agent's shell only (an env marker from the config's `agent_env_markers`): commits only with the queue's private index (`GIT_INDEX_FILE`), pushes only for branch pairs in the repo's queue `plan.json` or the push scheduler's `branches.json` (the scheduler's `<sha>:<branch>` chunks included) |
+
+A hook that hits an exception exits 0, so a broken hook never blocks work. `gitguard.py check` shows the
+pre-commit decision for this shell and repo.
+
+## install.py
+
+Links every `core/*` skill and each configured module into each harness skills folder (a junction on Windows), and
+adds the three hooks to each account's `settings.json`. A folder in the way, or a file it rewrites, is backed up
+first. With no config file, `--apply` writes `~/.devstack.json` with the defaults (and `--modules`), and copies
+`LOCAL.example.md` to `LOCAL.md` if missing. Each run is recorded in `~/.devstack/install-<time>.json` for
+`--rollback`; running it twice changes nothing.
+
+## stackconfig.py and stalelock.py
+
+`stackconfig` reads `~/.devstack.json` (or `$DEVSTACK_CONFIG`) over defaults under the home folder; unknown keys
+are an error, so a typo can't fall back to a default silently. `stalelock` renames a stale lock to a unique name
+before deleting it, so only one waiter wins, and puts it back if a live holder took it meanwhile.
