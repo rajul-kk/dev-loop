@@ -8,6 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 pid=$(cat /proc/$$/winpid 2>/dev/null || echo $$)   # Git Bash: the Windows pid slots.py can see (L79)
 cd "$1" || exit 2
 job=$2 cls=$3 gb=$4 min=$5 wait=$6 log=$7
+mkdir -p "$(dirname "$log")" || exit 1
 shift 7
 S=""
 for _ in $(seq $(( wait * 2 + 1 ))); do
@@ -16,6 +17,8 @@ for _ in $(seq $(( wait * 2 + 1 ))); do
   sleep 30
 done
 [[ $S =~ ^[0-9a-f]{8}$ ]] || { echo "no slot: $S" > "$log"; exit 1; }
+# keep Windows awake while this job runs (owner 1 Dec 2026); the helper exits within 30 s after this script
+powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$(cygpath -w "$HERE/keep_awake.ps1")" "$pid" >/dev/null 2>&1 &
 "$@" > "$log" 2>&1
 echo "rc=$?" >> "$log"
 python "$HERE/slots.py" release "$S"
