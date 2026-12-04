@@ -32,8 +32,9 @@ repo and swap in yours.
 | 3 | own review, lean review, a review by another model, triage ledger | `review-round`, `agent-threads` | findings with severity and outcome |
 | 4 | untangle the code the change touched | `untangle-codebase` (caldoai/skills) | fewer hidden and needless links |
 | 5 | add or widen lints, prune once per gate | `devloop` | a lint list that learns and stays short |
-| 6-8 | last review, tests, receipts | `review-round` | proof each step ran |
-| 9 | commit through a queue | `commit-queue` | paced commits, no hand pushes |
+| 6 | update every doc the change made stale (code docs, READMEs, ledgers, plans) | `devloop` | docs that match the code and results |
+| 7-9 | last review (claim check covers the doc edits), tests, receipts | `review-round` | proof each step ran |
+| 10 | commit through a queue | `commit-queue` | paced commits, no hand pushes |
 | - | gates, jobs, PRs, handoffs | `gate`, `jobs`, `pr`, `handoff` | registered results, safe heavy jobs, briefs |
 
 No step is skipped or shortened, and every report says which steps ran, which lints were added and what is left for

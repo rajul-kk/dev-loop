@@ -1,6 +1,6 @@
 ---
 name: devloop
-description: A dev loop for agent-driven code and research repos - the step order and which skill runs each step (lints first, write, review round, untangle, lints, last review, tests, receipts, commit). Use at the start of any goal, loop step, gate, heavy job or commit, after compaction, and before reporting a goal done.
+description: A dev loop for agent-driven code and research repos - the step order and which skill runs each step (lints first, write, review round, untangle, lints, docs update, last review, tests, receipts, commit). Use at the start of any goal, loop step, gate, heavy job or commit, after compaction, and before reporting a goal done.
 ---
 
 # Dev loop (router)
@@ -36,7 +36,7 @@ before reporting done check the work against it and say which applied.
 
 ## Goals
 
-- `goals.md` (1-2 days of agent work) and `ambitions.md` (long term), both untracked. Work the top goal; pop it when
+- `goals.md` (1-2 days of agent work) and `ambitions.md` (long term), both untracked. Work as many goals at once as the breadth rule below allows; pop each when
   done; a goal that fails or can't be done is removed too (the why goes in the commit or report). Add goals only when
   promising; keep the lists short. Empty list: stop and ask.
 - **One source each:** `tasks.json` owns status, order and claims; `goals.md` owns the prose, one heading per goal
@@ -50,6 +50,19 @@ before reporting done check the work against it and say which applied.
   break it into the next 1-3 concrete goals (what, where, how we know it's done), or ask the owner whether it is
   achieved. Hashing out an ambition whose direction is the owner's call (scope, a new bar) is a question, not a
   goal.
+- **Task chaining and free tasks (owner, 5 Dec):** every ambition is broken into tasks whose `deps` chain them in
+  order, each with a `uses` list for what it holds while running (`slot:medium`, `heavy`, `reviewer`, `kaggle`,
+  `file:<path>` for code two tasks would both edit). `taskgraph.py <tasks.json> plan [aid]` is the one view of
+  order: waves (wave 1 startable now), the free tasks (ready and unclaimed), and tasks in one wave that share a
+  resource and so run one after another. Read it at each goal start and before reporting; add or re-chain tasks
+  whenever a plan changes, so the graph, not memory, says what runs next and what runs in parallel.
+- **Breadth and depth (owner, 2 Dec):** across `goals.md` and `tasks.json`, keep the largest number of tasks moving
+  that the compute limits allow, provided no task is slowed much by the others (RAM slots, the heavy lock, remote
+  quota, the reviewer and writer agents). That means breadth (start every unblocked task, including the dry or
+  draft part of one whose run must wait) and depth (carry each started task on to its next step as soon as its
+  job, review or owner answer returns, rather than leaving it parked). While a long job runs, pick up another
+  unblocked task instead of waiting; when two tasks compete for the same scarce resource, the one nearer a result
+  goes first.
 - After a goal that serves an ambition, re-state that ambition's confidence (`ambition <aid> <confidence>` records
   it with the date; say "medium, because ..."); if it drops to low, say so and decide with the owner whether to
   retire it (`retire <aid> "<their words>"`).
@@ -63,14 +76,15 @@ before reporting done check the work against it and say which applied.
 |---|---|---|
 | 0 | List the lints that apply (`python <tools>/memlint.py lints`, the matching code-lint topic files, the architecture lints) and apply them before writing; record "Lints applied: ..." | `devloop` |
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
-| 2 | Write the code, with tests, under the **ponytail** rules (the smallest complete change: reuse, stdlib, then the least new code; finish every caller, test and fixture it touches). **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
+| 2 | Write the code, with tests, under the **ponytail** rules (the smallest complete change: reuse, stdlib, then the least new code; finish every caller, test and fixture it touches). **Comments minimal**: a one-line docstring (plus a usage line for scripts) and a comment only where the code can't say why (a unit, a shape, a non-obvious constraint); no history, version notes, gate or review narration (those go in the commit, draft or README). **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
 | 3 | Review round: my review, a second-model review, first-pass triage, ledger | `review-round` (other agents: `agent-threads`) |
 | 4 | Fix and untangle (mandatory; one pass per gate over the code it touched) | `untangle-codebase` |
 | 5 | Add lints (may be none): each new bug class or near-miss into its code-lint topic file or the architecture lints, with origin and `Predicted: ...; observed: ...`, under the id `memlint.py next L\|A` prints; widen an existing lint before adding one. Once per gate, `memlint.py prune`: merge near-duplicates, `retire <id> "<why>"` what no longer applies, add "Enforced by" where a tool or hook really checks it; an uncited lint is a candidate, not a verdict | `devloop` |
-| 6 | Last review (`/code-review low` or a focused re-read; claim check on any README or write-up) | `review-round` |
-| 7 | Tests: lint and test suite green (LOCAL lists per-repo suites) | `devloop` |
-| 8 | Receipts for steps 3, 4, 6 | `review-round` |
-| 9 | Commit, then 3-5 lines in `context.md` | `commit-queue` (or the repo's own way) |
+| 6 | Docs update: every document the change makes stale is fixed in the same change (section below); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
+| 7 | Last review (`/code-review low` or a focused re-read; claim check on any README, write-up or doc edited at step 6) | `review-round` |
+| 8 | Tests: lint and test suite green (LOCAL lists per-repo suites) | `devloop` |
+| 9 | Receipts for steps 3, 4, 7 | `review-round` |
+| 10 | Commit, then 3-5 lines in `context.md` | `commit-queue` (or the repo's own way) |
 | - | Heavy job, containers, remote compute | `jobs` |
 | - | A pull request | `pr` |
 | - | Context near full, a session ending, or work moving to another thread | `handoff` |
@@ -97,6 +111,31 @@ that removes hidden and needless links can stand in). In this loop:
 `context.md` also gets a line whenever a long job launches, fails, is relaunched or finishes (what, where, expected
 end, next action), and is checked against reality before any status report.
 
+## Step 6: docs update
+
+A result, design or code change is not done while a document still says the old thing. Before the last review:
+
+| Layer | What to update | Typical trigger |
+|---|---|---|
+| In-code | docstrings, usage lines, `--help`, comments that state behaviour or numbers | a signature, default, flag or output changed |
+| Unit docs | the gate or module README, `draft.md`/`registration.md` status lines, file tables | a run finished, a file was added, moved or removed |
+| Repo docs | repo README, `docs/`, protocol or format specs, CHANGELOG if the repo keeps one | a public interface, case format, metric or tag changed |
+| Project ledgers (LOCAL names them) | findings, gates, failures, todo lists, `tasks.json`, `goals.md` headings | a verdict, finding, failure or task state changed |
+| Plans and reports | plan, protocol, report or thesis plans that cite the changed thing | a claim, number, scope or novelty statement moved |
+
+How:
+1. **Find what is stale, don't recall it:** grep the repo and LOCAL's project files for the gate id, the changed
+   names (functions, flags, files, tags) and every number the change replaced. Each hit is fixed or noted as still
+   true.
+2. **One source per fact:** a number lives in its record and its README; other docs cite that README instead of
+   copying the number. A copy found at step 1 is replaced by the citation where that is the smaller edit.
+3. **Write as the reader needs it:** `explain` rules (summary first, tables, plain words, every number cited).
+   Dated amendments, not silent rewrites, for frozen or registered documents (protocol after its freeze,
+   registrations always).
+4. **Untracked vs tracked:** ledgers and plans are often untracked; back them up before a large edit
+   (`<file>.bak-<date><tag>`). Tracked docs follow the commit queue and the attribution grep.
+5. The edits go through step 7's claim check like any write-up.
+
 ## Ponytail (all code writing and development)
 
 Every code change, script and design is written and reviewed with the ponytail plugin (DietrichGebert/ponytail):
@@ -109,4 +148,5 @@ validity check, guard or test because it calls it unneeded, only with evidence n
 
 Explanations of code, designs or results follow `explain`. Tables for comparisons, results, status, estimates, findings (file/impact/fix) and the triage ledger; prose only for
 the verdict and the caveats that matter. Every report says which loop steps ran, which lints were added ("no new
-lints" is a valid answer) and what is open for the owner.
+lints" is a valid answer), which docs were updated ("none stale" with what was checked is valid) and what is open
+for the owner.

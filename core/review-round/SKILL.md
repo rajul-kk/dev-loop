@@ -1,6 +1,6 @@
 ---
 name: review-round
-description: One dev-loop review round - my own /code-review (plus a lean review), a review by a second model that did not write the work, first-pass triage, severity triage with a ledger, the quality bars, the claim check and step receipts; panel or loop mode. Use at devloop steps 3, 6 and 8, and for any re-check of fixes.
+description: One dev-loop review round - my own /code-review (plus a lean review), a review by a second model that did not write the work, first-pass triage, severity triage with a ledger, the quality bars, the claim check and step receipts; panel or loop mode. Use at devloop steps 3, 7 and 9, and for any re-check of fixes.
 ---
 
 # Review round
@@ -54,14 +54,14 @@ Stop early when a round returns only nits. Budget end is not approval: report wh
 | Observability | Useful logs, timings and errors at boundaries; nothing swallowed; no noise. |
 | No overengineering | Each function as simple as its job. Never delete a validity check, guard or test because a lean review calls it unneeded; only with evidence nothing depends on it. |
 
-## 4. Last review (devloop step 6)
+## 4. Last review (devloop step 7)
 
 `/code-review low` or a focused re-read of the fixes, plus a second-model re-check. If the diff holds a README,
-report or result write-up, run the **claim check**: every number and cause cites the output it came from, or is
+report, result write-up or a doc edited at devloop step 6, run the **claim check**: every number and cause cites the output it came from, or is
 marked unverified, or goes.
 
-## 5. Receipts (devloop step 8)
+## 5. Receipts (devloop step 9)
 
-From the repo root, after steps 3, 4 and 6, only for files a review actually read:
+From the repo root, after steps 3, 4 and 7, only for files a review actually read:
 `python <tools>/receipts.py review|untangle|last-review <paths>`. The commit queue warns on gaps.
 Owner skipped a step: `receipts.py skip <step> "<their exact words>" <paths>`. Never record a step that did not run.
