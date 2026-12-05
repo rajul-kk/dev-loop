@@ -38,7 +38,8 @@ Disagree only with evidence (file:line, test, output), never to end the loop. If
 **Budget:** 3 rounds (later rounds only changed code and open findings); up to 5 for gated-result correctness,
 security, data loss or concurrency while a blocker or should is open with evidence. Stop when a round returns only
 nits. Budget end is not approval: report what is open. **Ledger** (one per change, in the report): id, finding,
-source, triage label, my label, outcome (fixed / disagreed + evidence / declined), round.
+source, triage label, my label, outcome (fixed / disagreed + evidence / declined), round, and for each fixed blocker
+or should the incident id from `learn.py finding` (devloop steps 3 and 5).
 
 ## 3. Quality bars (every review)
 

@@ -14,7 +14,7 @@ the one that governs a step before acting, and before reporting done check the w
 | What | Where |
 |---|---|
 | Hard rules (no AI attribution, no skipped git hooks, and each installed module's rules) | the harness's global instructions; enforced by `<tools>/hooks.py` and git hooks |
-| Session status: tasks, jobs, RAM, disk, slots, commit timer, memory and skill drift | SessionStart hook; rerun `python <tools>/loop.py status` at each step |
+| Session status: tasks, jobs, RAM, disk, slots, commit timer, memory and skill drift, learning (open incidents, repeats, enforced share, job timing) | SessionStart hook; rerun `python <tools>/loop.py status` at each step |
 
 ## Session or goal start
 
@@ -71,12 +71,12 @@ the one that governs a step before acting, and before reporting done check the w
 
 | # | Step | Skill |
 |---|---|---|
-| 0 | Apply the lints that fit (`memlint.py lints`, the matching code-lint topic files, the architecture lints); record "Lints applied: ..." | `devloop` |
+| 0 | Apply the lints that fit: `memlint.py lints --for <files the change touches>` ranks them by what the files contain; read its top ones in full, plus the architecture lints; record "Lints applied: ..." | `devloop` |
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
 | 2 | Write the code with tests under **ponytail** (below). **Comments minimal** (owner, 6 Dec 2026; lint L145): a one-line docstring (plus usage for scripts), a comment only where the code can't say why; no history, dates or review narration. `hooks.py comment-check` flags breaks after each edit: fix them before moving on. **A bug fix starts with a failing reproduction**, seen failing before and passing after; none possible: say why | `devloop` |
-| 3 | Review round. **Accept a finding only if its failure is reachable** by real callers and inputs; "a caller could pass X" for a script nobody calls that way, or a pinned record's impossible schema, is declined in one ledger line, so reviews don't grow speculative guards (owner, 5 Dec 2026) | `review-round` (other agents: `agent-threads`) |
+| 3 | Review round. **Accept a finding only if its failure is reachable** by real callers and inputs; "a caller could pass X" for a script nobody calls that way, or a pinned record's impossible schema, is declined in one ledger line, so reviews don't grow speculative guards (owner, 5 Dec 2026). Each fixed blocker or should is recorded: `learn.py finding <repo> <blocker\|should> "<what>" <Lnn\|new>` (the lint that should have caught it, or `new`) | `review-round` (other agents: `agent-threads`) |
 | 4 | Fix and untangle (mandatory; one pass per gate over the code it touched; rules in `untangle.md` beside this file) | `untangle-codebase` |
-| 5 | Add lints (may be none): each new bug class or near-miss into its topic file or the architecture lints, with origin and `Predicted: ...; observed: ...`, id from `memlint.py next L\|A`; widen one before adding one. Once per gate, `memlint.py prune`: merge duplicates, `retire <id> "<why>"`, add "Enforced by" where a tool really checks it | `devloop` |
+| 5 | Learn (not done while an incident is open): for each incident in `learn.py open` (review findings, failed jobs and FAIL verdicts the status scan picked up), write or widen the lint first, then `learn.py decide <id> lint\|widened\|missed <Lnn>`, or `decide <id> none "<why>"` (a real negative result, a typo). New lints go in their topic file or the architecture lints with origin and `Predicted: ...; observed: ...`, id from `memlint.py next L\|A`; widen one before adding one. Once per gate: `learn.py report` (each lint under "make a check" gets a hook, test or script and an "Enforced by"; job estimates use its actual/expected ratios) and `memlint.py prune` (merge duplicates, `retire <id> "<why>"`) | `devloop` |
 | 6 | Docs update: every document the change makes stale is fixed in the same change (`docs-update.md` beside this file); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
 | 7 | Last review, with the claim check on any doc edited at step 6 | `review-round` |
 | 8 | Lint and test suite green (LOCAL lists per-repo suites) | `devloop` |
