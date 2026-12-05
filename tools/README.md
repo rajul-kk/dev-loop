@@ -89,6 +89,7 @@ folder, a dangling link, a skill devloop names that doesn't exist or one devloop
 | `hooks.py session` | puts `loop.py status` into the session context |
 | `hooks.py bash-guard` | denies a python/sed/perl/node heredoc holding a backslash (the shells re-read escapes), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
 | `hooks.py memory-check` | runs memlint after a write under a memory folder |
+| `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145) |
 | `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free, naming them, unless the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) times per session, counted in `stop-nudges.json` beside the event log; each nudge and reasoned stop is an event-log line |
 | `hooks.py pre-compact` | for the same sessions: writes `handoff-auto.md` beside `tasks.json` (held and free tasks, `handoff.md` age, the last three assistant messages from the transcript) and prints text Claude Code adds to the compaction prompt. It does not block: Claude Code compacts anyway once the context is too long. After compaction, `session` points the agent at both files |
 | `gitguard.py` pre-commit, pre-push | in an agent's shell only (an env marker from the config's `agent_env_markers`): commits only with the queue's private index (`GIT_INDEX_FILE`), pushes only for branch pairs in the repo's queue `plan.json` or the push scheduler's `branches.json` (the scheduler's `<sha>:<branch>` chunks included) |
@@ -99,7 +100,7 @@ pre-commit decision for this shell and repo.
 ## install.py
 
 Links every `core/*` skill and each configured module into each harness skills folder (a junction on Windows), and
-adds the five hooks to each account's `settings.json`. A folder in the way, or a file it rewrites, is backed up
+adds the six hooks to each account's `settings.json`. A folder in the way, or a file it rewrites, is backed up
 first. With no config file, `--apply` writes `~/.devstack.json` with the defaults (and `--modules`), and copies
 `LOCAL.example.md` to `LOCAL.md` if missing. Each run is recorded in `~/.devstack/install-<time>.json` for
 `--rollback`; running it twice changes nothing.

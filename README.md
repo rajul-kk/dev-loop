@@ -137,6 +137,7 @@ hold are also checked in code:
 | no hand commits or pushes in queued repos (with `block_hand_pushes`, no hand push or new remote anywhere) | `hooks.py bash-guard` (Claude Code) and `gitguard.py` as git hooks (every harness; agent shells only) |
 | no skipping git hooks (`--no-verify`, `core.hooksPath`) | `hooks.py bash-guard` |
 | no backslash-bearing heredocs fed to interpreters (lint L15) | `hooks.py bash-guard` |
+| docstrings and comments stay minimal (lint L145) | `hooks.py comment-check` after each code edit (Claude Code); the review's Comments bar |
 | memory and skills don't drift into copies; every skill is reachable from the loop | `memlint.py`, `skillcheck.py`, in the session status |
 | each loop step really ran | `receipts.py`, checked by the commit queue |
 | a session working the task graph doesn't stop while it holds a task or one is free, unless it states why (`Stopping: <reason>`) | `hooks.py stop` (Claude Code; capped by `stop_nudges`) |
