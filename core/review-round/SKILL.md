@@ -47,6 +47,7 @@ source, triage label, my label, outcome (fixed / disagreed + evidence / declined
 | Speed/RAM | Measured, not reasoned: time and peak RAM before/after on real data, outputs by sha256. No hot path changed: say which were checked. A regression is a bug. |
 | Complexity | Big-O time and memory at the real sizes; watch scans in loops, repeated reads, whole-file slurps, copies. Improve only if performance, mergeability and readability don't get worse. |
 | Lints | Fix hits; add new ones at devloop step 5. |
+| Comments | One-line docstrings (usage for scripts), comments only for a why the code can't show, no history or review narration (devloop step 2). Every extra line is a should. |
 | Security | Where code faces users, network or uploads, or nears deploy: input validation, path/upload limits, no secrets in code or logs, safe deps, auth. |
 | Observability | Useful logs, timings and errors at boundaries; nothing swallowed; no noise. |
 | No overengineering | Each function as simple as its job, without deleting a check, guard or test nothing proves unneeded. |
