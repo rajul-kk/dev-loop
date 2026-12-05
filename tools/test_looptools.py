@@ -730,7 +730,7 @@ def test_findings_decisions_and_the_report(tmp_path):
     assert "make a check: L1" in learn.summary(r)
 
 
-def test_scan_turns_failed_jobs_and_fail_verdicts_into_incidents_once(tmp_path):
+def test_scan_turns_failed_jobs_and_fail_verdicts_into_incidents_once(tmp_path, monkeypatch):
     ev, log = tmp_path / "events.jsonl", tmp_path / "l.jsonl"
     t = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     ev.write_text("\n".join(json.dumps(e) for e in [
@@ -739,6 +739,11 @@ def test_scan_turns_failed_jobs_and_fail_verdicts_into_incidents_once(tmp_path):
         {"t": "2020-01-01T00:00:00", "job": "old", "event": "end", "rc": "1"}]), encoding="utf-8")
     assert len(learn.scan(ev, log)) == 2 and learn.scan(ev, log) == []
     assert {r["key"] for r in learn.open_incidents(log)} == {"g2|rc", "g3|FAIL"}
+    ev.write_text(json.dumps({"t": t, "job": "g4", "event": "end", "rc": "1"}), encoding="utf-8")
+    held = []
+    monkeypatch.setattr(learn, "incident", lambda *a, **k: held.append(Path(f"{log}.lock").exists()))
+    learn.scan(ev, log)
+    assert held == [True]                                                          # check-and-append under the lock
 
 
 def test_slot_release_records_expected_and_actual_minutes(tmp_path):
@@ -749,6 +754,9 @@ def test_slot_release_records_expected_and_actual_minutes(tmp_path):
     sid, _ = slots.acquire("g6", "light", 0.1, 1, root=tmp_path, mem=lambda: (64, 60))
     assert slots.holders(tmp_path, now=datetime.now() + timedelta(minutes=3)) == []     # an overrun dropped by status
     assert [r["actual_min"] >= 2.9 for r in learn.records() if r.get("job") == "g6"] == [True]
+    sid, _ = slots.acquire("g7", "light", 0.1, 10, root=tmp_path, mem=lambda: (64, 60))
+    assert slots.release(sid, root=tmp_path, rc="137")
+    assert not [r for r in learn.records() if r.get("job") == "g7"]                   # a crash is not a fast run
 
 
 def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
