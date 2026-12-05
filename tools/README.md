@@ -10,7 +10,7 @@ the behaviour.
 | `slots.py` | job slots with a RAM budget |
 | `with_slot.sh` | run a command under a slot with a log (the caller detaches it) |
 | `eventlog.py` | append-only event log shared by jobs and sessions |
-| `receipts.py` | proof that a loop step ran on the content being committed |
+| `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
 | `memlint.py` | drift checks for memory files and the lint lists |
 | `codegraph.py` | import graph and git co-change for untangle |
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
