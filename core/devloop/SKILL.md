@@ -59,9 +59,12 @@ the one that governs a step before acting, and before reporting done check the w
   milestone finishes, or its scope, budget or deadline changes: re-state confidence, re-chain its tasks, check
   `plan`, record why in `decisions.md`. A change of direction or scope is the owner's question.
 - **Stopping** (owner, 6 Dec 2026): while I hold a task or an agent task is free, I keep working; the Stop hook sends
-  me back otherwise. I stop only when the owner says so, for an owner question, every free task waiting on a job, review or another agent, a
-  budget or round limit, or the same task failing twice, and then end the message with `Stopping: <reason>`. Never
-  write that line to get out of work. After compaction, read `handoff.md` and the hook's `handoff-auto-<session8>.md` first. Claims use the harness
+  me back otherwise. Waiting on jobs, I start `eventlog.py wait <jobs>` in the background and end the turn; I am
+  woken when they finish. I stop only when the owner says so, for an owner question, every free task waiting on a
+  review or another agent, a budget or round limit, or the same task failing twice, and then end the message with
+  `Stopping: <reason>`. Never write that line to get out of work. A tool call the stuck hook flags (failed three times
+  unchanged) gets a new approach, not a fourth try. `resume.py` may resume an idle session with work left: it reads the
+  handoff and snapshot first, like after compaction. After compaction, read `handoff.md` and the hook's `handoff-auto-<session8>.md` first. Claims use the harness
   session id (Claude Code: the transcript file name), not a thread id, or the hooks can't see them.
 - Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless
   delegated: `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or

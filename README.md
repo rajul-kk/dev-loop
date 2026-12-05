@@ -50,7 +50,8 @@ tasks that have drifted apart.
 4. **Long jobs** get a `context.md` and event-log line at launch, failure and finish.
 5. **End or compact.** Write the handoff brief and a `context.md` line. A Stop hook sends a session that still
    holds a task, or has free tasks waiting, back to work unless it gives a reason; before compaction a hook saves a
-   state snapshot beside the handoff.
+   state snapshot beside the handoff. A session waiting on jobs runs `eventlog.py wait` in the background and is
+   woken when they finish; one that goes idle with work left can be resumed by `resume.py` on a timer (opt-in).
 
 ## The loop
 
@@ -142,6 +143,8 @@ hold are also checked in code:
 | each loop step really ran | `receipts.py`, checked by the commit queue |
 | a session working the task graph doesn't stop while it holds a task or one is free, unless it states why (`Stopping: <reason>`) | `hooks.py stop` (Claude Code; capped by `stop_nudges`) |
 | compaction keeps the thread: a snapshot of held tasks and the last messages, and a summary told what to keep | `hooks.py pre-compact` (Claude Code) |
+| the same failing tool call isn't retried unchanged: the 3rd failure gets a change-approach warning and an incident | `hooks.py stuck` (Claude Code) |
+| a session that went idle with work left is picked up again; one parked on a job wakes when it finishes | `resume.py run` on a timer (opt-in: `resume_cmd`); `resume.py check` in the status |
 
 The guards stop honest mistakes, not a determined agent (one that sets `GIT_INDEX_FILE` gets past gitguard).
 

@@ -8,11 +8,12 @@ the behaviour.
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
-| `with_slot.sh` | run a command under a slot with a log (the caller detaches it) |
+| `with_slot.sh` | run a command under a slot with a log, then log its `end` event (the caller detaches it) |
 | `eventlog.py` | append-only event log shared by jobs and sessions |
 | `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
 | `memlint.py` | drift checks for memory files and the lint lists; ranks the lints that fit given files |
 | `learn.py` | the learning log: incidents, what each taught, lint hits, job timing |
+| `resume.py` | finds task-graph sessions gone idle with work left and resumes one |
 | `codegraph.py` | import graph and git co-change for untangle |
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
 | `hooks.py`, `gitguard.py` | harness hooks and git hooks that enforce the hard rules |
@@ -54,6 +55,9 @@ One JSON line per event in `EVENTLOG` (or the config's `events_log`): `t` (local
 details (`emit("g92e", "start", pid=1234)`). `state()` gives each job's last event in the current file, so after a
 crash or reboot one call shows what ran and how it ended. Reads only the last 1 MB; before an append, a file over
 5 MB is rotated to `<name>.1.jsonl`, so `state()` no longer sees jobs whose last event was before the rotation.
+`wait <job>...` polls every 30 s (for up to 12 h, `--timeout-min`) until each job's last event is a finishing one
+(`end`, `run-end`, `recorded`, `downloaded`, `failed`) and prints them. Run it as a background command and Claude
+Code wakes the session when it exits. `with_slot.sh` logs `end rc=<code>` itself, so a slot job needs no one watching.
 
 ## receipts.py
 
@@ -86,6 +90,20 @@ One JSON line per record in `learn_log` (default `~/.devstack/learning.jsonl`; n
 days, the enforced share of all lints, "make a check" (lints missed twice or more that no tool enforces) and, per job
 class, the median actual/expected time.
 
+## resume.py
+
+A session is due when it claimed or ended a task in the graph, still holds one or has free agent tasks, its
+transcript (`projects/*/<session id>.jsonl` under each of `account_dirs`) has been idle `resume_idle_min` (30)
+minutes, and it is not parked. A session is parked when its last stop gave a `Stopping:` reason; it is due again once a job
+finishes after that stop. `check` lists due sessions, as does the status block's "resume due" line. `run` launches
+`resume_cmd` for the first due session (task holders first), at most once per `resume_idle_min` per session,
+detached, in the transcript's last `cwd`, filling in `{session}` (the full id), `{prompt}` (read `handoff.md` and the
+snapshot, then carry on) and `{cwd}`. `resume_cmd` is empty by default because launching agents uses quota. To turn
+it on, set it in `~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p", "{prompt}"]`, plus the
+permission mode the owner allows for unattended runs) and run it on a timer:
+
+    schtasks /Create /SC MINUTE /MO 15 /TN devloop-resume /TR "python <tools>/resume.py run"
+
 ## codegraph.py
 
 Imports (by `ast`, nothing runs) and co-change from the last `--commits` (400) commits. Reports hidden links (no
@@ -108,8 +126,9 @@ folder, a dangling link, a skill devloop names that doesn't exist or one devloop
 | `hooks.py bash-guard` | denies a python/sed/perl/node heredoc holding a backslash (the shells re-read escapes), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
 | `hooks.py memory-check` | runs memlint after a write under a memory folder |
 | `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145) |
-| `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free (todo and ready, or running on an expired claim), naming them, unless the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) nudges in a row without progress (a claim or `ended_by` change resets the count), kept under a lock in `stop-nudges.json` beside the event log; each nudge and reasoned stop is an event-log line |
+| `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free (todo and ready, or running on an expired claim), naming them, unless the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) nudges in a row without progress (a claim or `ended_by` change resets the count), kept under a lock in `stop-nudges.json` beside the event log; a session with a background task running (such as `eventlog.py wait`) may stop, since Claude Code wakes it when that task exits; each nudge, wait and reasoned stop is an event-log line |
 | `hooks.py pre-compact` | for the same sessions: writes `handoff-auto-<session8>.md` beside `tasks.json` (held and free tasks, `handoff.md` age, the last three assistant messages from the transcript) and prints text Claude Code adds to the compaction prompt. It does not block: Claude Code compacts anyway once the context is too long. After compaction, `session` points the same session at `handoff.md` and its own snapshot |
+| `hooks.py stuck` | on a failed tool call (`PostToolUseFailure`): counts identical calls (tool and input) per session in `stuck.json` beside the event log; on the 3rd failure, and every 3rd after, tells the agent not to rerun it unchanged; the 3rd opens a `stuck` incident in the learning log |
 | `gitguard.py` pre-commit, pre-push | in an agent's shell only (an env marker from the config's `agent_env_markers`): commits only with the queue's private index (`GIT_INDEX_FILE`), pushes only for branch pairs in the repo's queue `plan.json` or the push scheduler's `branches.json` (the scheduler's `<sha>:<branch>` chunks included) |
 
 A hook that hits an exception exits 0, so a broken hook never blocks work. `gitguard.py check` shows the
@@ -118,7 +137,7 @@ pre-commit decision for this shell and repo.
 ## install.py
 
 Links every `core/*` skill and each configured module into each harness skills folder (a junction on Windows), and
-adds the six hooks to each account's `settings.json`. A folder in the way, or a file it rewrites, is backed up
+adds the seven hooks to each account's `settings.json`. A folder in the way, or a file it rewrites, is backed up
 first. With no config file, `--apply` writes `~/.devstack.json` with the defaults (and `--modules`), and copies
 `LOCAL.example.md` to `LOCAL.md` if missing. Each run is recorded in `~/.devstack/install-<time>.json` for
 `--rollback`; running it twice changes nothing.
