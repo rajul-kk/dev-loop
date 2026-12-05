@@ -24,16 +24,18 @@ def norm(p):
     return str(p).replace("\\", "/").rstrip("/").lower()
 
 
-def plan_for(repo, sched):
-    """The queue plan.json whose "repo" is this repo, else None."""
+def plans(sched):
+    """Every readable queue plan.json (the queue folder's own and one per subfolder)."""
     for plan in [Path(sched) / "plan.json", *Path(sched).glob("*/plan.json")]:
         try:
-            doc = json.loads(plan.read_text(encoding="utf-8-sig"))
+            yield json.loads(plan.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
-        if norm(doc.get("repo", "")) == norm(repo):
-            return doc
-    return None
+
+
+def plan_for(repo, sched):
+    """The queue plan.json whose "repo" is this repo, else None."""
+    return next((d for d in plans(sched) if norm(d.get("repo", "")) == norm(repo)), None)
 
 
 def scheduled_branches(repo, branches):

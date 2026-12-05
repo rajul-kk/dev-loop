@@ -8,6 +8,7 @@ from stackconfig import CFG
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from gitguard import norm, plans  # noqa: E402
 SCHED = Path(CFG["commit_schedule"])
 MEMORY_DIRS = (Path(CFG["memory_dir"]).name, r"\memory" + "\\", "/memory/")
 
@@ -22,18 +23,8 @@ CD = re.compile(r"\b(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-Li
                 re.IGNORECASE)
 
 
-def norm(p):
-    return str(p).replace("\\", "/").rstrip("/").lower()
-
-
 def scheduled_repos(sched=SCHED):
-    out = []
-    for plan in [sched / "plan.json", *sched.glob("*/plan.json")]:
-        try:
-            out.append(norm(json.loads(plan.read_text(encoding="utf-8-sig"))["repo"]))
-        except (OSError, ValueError, KeyError):
-            continue
-    return out
+    return [norm(d["repo"]) for d in plans(sched) if "repo" in d]
 
 
 def heredoc_with_backslash(cmd):
