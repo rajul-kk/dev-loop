@@ -171,7 +171,13 @@ def release(sid, root=ROOT):
         f.unlink()
         if h["cls"] == "heavy":
             _drop_heavy_dir(root, sid)
-        return True
+    try:
+        import learn
+        mins = (datetime.now() - datetime.fromisoformat(h["start"])).total_seconds() / 60
+        learn.timing(h["job"], h["cls"], h["expected_min"], mins)
+    except (OSError, KeyError, ValueError) as exc:
+        print(f"slots: timing not recorded: {exc}", file=sys.stderr)
+    return True
 
 
 def main(argv):

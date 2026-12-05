@@ -110,7 +110,13 @@ def watches_section(sched=SCHED):
 SECTIONS = [("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
-            ("skills", lambda a: skillcheck.check())]
+            ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section())]
+
+
+def learning_section():
+    import learn
+    learn.scan()
+    return {"line": learn.summary(learn.report())}
 
 
 NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown only with their module installed
@@ -166,6 +172,8 @@ def show(r):
     sk = r.get("skills", [])
     print("skills:", sk["error"] if isinstance(sk, dict) else f"{len(sk)} problems (python skillcheck.py)" if sk
           else "ok")
+    lr = r.get("learning", {})
+    print("learning:", lr.get("error") or lr.get("line", "") + " (python learn.py report)")
 
 
 def main(argv):

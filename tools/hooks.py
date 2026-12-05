@@ -74,6 +74,8 @@ def bash_guard(event, repos=None):
     cmd = event.get("tool_input", {}).get("command", "")
     tool = heredoc_with_backslash(cmd)
     if tool:
+        import learn
+        learn.hit("L15", event.get("cwd") or "")
         return deny(f"Blocked by the L15 hook: a heredoc fed to {tool} contains a backslash, which the shells re-read "
                     "(Windows paths and \\n arrive changed). Write the script or text with the Write/Edit tool and "
                     "run the file instead.")
@@ -141,6 +143,8 @@ def comment_check(event):
     found = comment_problems(path, text)
     if not found:
         return None
+    import learn
+    learn.hit("L145", path)
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
         f"comment-check on {path} (devloop step 2: a one-line docstring, plus usage for scripts; a comment only "
         "where the code can't say why; no history or review narration). Trim now:\n- " + "\n- ".join(found[:8]))}}
