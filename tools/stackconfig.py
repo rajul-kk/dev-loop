@@ -22,7 +22,9 @@ DEFAULTS = {
     "agent_env_markers": ["CLAUDECODE", "CLAUDE_CODE_", "T3CODE_", "CODEX_", "GEMINI_CLI", "ANTIGRAVITY",
                           "CURSOR_AGENT", "DEVSTACK_AGENT"],   # env names (prefixes) that mark an agent shell
     "stop_nudges": 8,                                         # times per session the Stop hook sends it back to work (0: off)
-    "block_hand_pushes": False,                               # deny every hand `git push`/new remote, any repo
+    "resume_idle_min": 30,                                    # resume.py: a session idle this long with work left is due
+    "resume_cmd": [],                                         # resume.py run: argv with {session} {prompt} {cwd}; empty: check only
+    "block_hand_pushes": False,                              # deny every hand `git push`/new remote, any repo
     "guard_skip": [],                                         # queued repos that get no git hooks
     "instruction_files": [],                                  # global instruction files that get the ALWAYS.md block
     "modules": [],                                            # optional skill modules installed (modules/<name>)

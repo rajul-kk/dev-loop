@@ -1,0 +1,86 @@
+"""Find task-graph sessions gone idle with work left, and resume one with the config's resume_cmd (behaviour: README.md).
+
+CLI: python resume.py check | run [tasks.json]
+"""
+import json
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import eventlog
+import hooks
+import taskgraph
+from stackconfig import CFG
+
+LAUNCHED = Path(CFG["events_log"]).parent / "resume.json"
+PROMPT = ("Resumed by resume.py after this session went idle with work left. Use devloop: read handoff.md and "
+          "{snap}, run `taskgraph.py {tasks} plan`, then carry on with the tasks you hold or the next free one.")
+
+
+def transcript(sid8):
+    found = [p for acct in CFG["account_dirs"] for p in Path(acct).glob(f"projects/*/{sid8}*.jsonl")]
+    return max(found, key=lambda p: p.stat().st_mtime, default=None)
+
+
+def due(path, now=None, idle_min=None):
+    """[(sid8, transcript, idle minutes, why)] for sessions with work left, idle past resume_idle_min, not parked."""
+    now, idle_min = now or datetime.now(), idle_min or CFG["resume_idle_min"]
+    tasks = taskgraph.load(path)
+    agents = {c[1] for v in tasks.values() if (c := taskgraph.claim_state(v))} | {
+        v["ended_by"] for v in tasks.values() if v.get("ended_by")}
+    events = eventlog.tail(0)
+    out = []
+    for sid8 in sorted({a.rsplit(":", 1)[-1] for a in agents if ":" in a}):
+        left = hooks.work_left(tasks, sid8)
+        tr = transcript(sid8)
+        if not left or not (left[0] or left[1]) or tr is None:
+            continue
+        idle = (now.timestamp() - tr.stat().st_mtime) / 60
+        stops = [e for e in events if e.get("job") == "stop-guard" and e.get("session") == sid8]
+        parked = stops[-1]["t"] if stops and stops[-1]["event"] == "stopped" else None
+        woke = parked and any(e["t"] >= parked and e.get("event") in eventlog.FINISHED for e in events)
+        if idle < idle_min or (parked and not woke):
+            continue
+        why = f"holds {', '.join(left[0])}" if left[0] else f"free: {', '.join(left[1][:3])}"
+        out.append((sid8, tr, round(idle), why + (" (a job finished since its reasoned stop)" if woke else "")))
+    return sorted(out, key=lambda d: (not d[3].startswith("holds"), d[2]))
+
+
+def run(path, now=None):
+    """Launches resume_cmd for the first due session not launched within resume_idle_min; returns its sid8 or None."""
+    now = now or datetime.now()
+    for sid8, tr, idle, why in due(path, now):
+        def step(last):
+            recent = last.get("t") and (now - datetime.fromisoformat(last["t"])).total_seconds() < CFG["resume_idle_min"] * 60
+            return None if recent else {"t": now.isoformat(timespec="seconds")}
+        if hooks.session_entry(LAUNCHED, sid8, step) is None:
+            continue
+        cwd = next((e["cwd"] for e in reversed(eventlog.tail(50, tr)) if e.get("cwd")), str(Path(path).parent))
+        prompt = PROMPT.format(snap=hooks.snapshot_path(Path(path), sid8), tasks=Path(path).as_posix())
+        cmd = [a.format(session=tr.stem, prompt=prompt, cwd=cwd) for a in CFG["resume_cmd"]]
+        log = open(LAUNCHED.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8")
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=flags,
+                         start_new_session=sys.platform != "win32")
+        eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why)
+        return sid8
+    return None
+
+
+def main(argv):
+    cmd = argv[0] if argv else "check"
+    path = Path(argv[1]) if len(argv) > 1 else hooks.project_tasks(None)
+    if cmd not in ("check", "run") or not path:
+        raise SystemExit(__doc__)
+    if cmd == "check":
+        for sid8, tr, idle, why in due(path):
+            print(json.dumps({"session": sid8, "idle_min": idle, "why": why, "transcript": str(tr)}))
+    elif not CFG["resume_cmd"]:
+        raise SystemExit("resume_cmd is empty in ~/.devstack.json: `check` only (launching agents uses quota)")
+    else:
+        print(run(path) or "nothing due")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

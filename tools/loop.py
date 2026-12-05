@@ -110,7 +110,13 @@ def watches_section(sched=SCHED):
 SECTIONS = [("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
-            ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section())]
+            ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
+            ("resume", lambda a: resume_section(a.tasks))]
+
+
+def resume_section(path):
+    import resume
+    return [f"{s} idle {i} min, {w}" for s, _, i, w in resume.due(Path(path))] if path else []
 
 
 def learning_section():
@@ -177,6 +183,8 @@ def show(r):
           else "ok")
     lr = r.get("learning", {})
     print("learning:", lr.get("error") or lr.get("line", "") + " (python learn.py report)")
+    rs = r.get("resume", [])
+    print("resume due:", rs["error"] if isinstance(rs, dict) else "; ".join(rs) + " (python resume.py)" if rs else "none")
 
 
 def main(argv):
