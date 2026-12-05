@@ -80,7 +80,7 @@ One JSON line per record in `learn_log` (default `~/.devstack/learning.jsonl`; n
 | incident | `finding` (a fixed review blocker or should), `scan` (in each `loop.py status`: a FAIL verdict or an `end` with rc other than 0 in the last 7 days of the event log, once per job and kind) | id, source, what, repo, severity |
 | decision | `decide`, or `finding` naming an existing lint | the incident, `lint` (new), `widened`, `missed` (an existing lint should have caught it: a repeat) or `none` with why; a lint id must exist |
 | hit | `hooks.py` when bash-guard denies an L15 heredoc or comment-check flags L145 | lint, where |
-| timing | `slots.py release` | job, class, expected and actual minutes |
+| timing | `slots.py release`, or `holders` dropping a job past twice its estimate | job, class, expected and actual minutes |
 
 `report` (and the status line) gives open incidents and the oldest age, repeats per lint in 30 days, hook hits in 30
 days, the enforced share of all lints, "make a check" (lints missed twice or more that no tool enforces) and, per job

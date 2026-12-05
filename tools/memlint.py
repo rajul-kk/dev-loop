@@ -113,7 +113,7 @@ def lints_for(paths, top=15, shared=SHARED):
     out = []
     for i, title, _, _, body in entries:
         hits = terms[i] & have
-        named = any(f.name.lower() in body.lower() for f in files)
+        named = any(Path(p).name.lower() in body.lower() for p in paths)    # new files count by name
         score = sum(math.log(len(entries) / df[w]) for w in hits) / math.sqrt(len(terms[i]) or 1) + 10 * named
         out.append((round(score, 2), i, title, sorted(hits, key=lambda w: df[w])[:5]))
     return sorted(out, key=lambda x: -x[0])[:top]

@@ -646,6 +646,8 @@ def test_stop_sends_a_task_session_back_until_it_gives_a_reason_or_hits_the_cap(
     assert hooks.stop(ev) is None                                                  # cap reached
     taskgraph.claim(graph, "b", "opus:abcd1234")                                   # progress resets the cap
     assert "1 of 2" in hooks.stop(ev)["reason"]
+    hooks.NUDGES.write_text(json.dumps({"abcd1234": 2}), encoding="utf-8")          # an older bare-int counter
+    assert hooks.stop(ev)["decision"] == "block"
 
 
 def test_an_expired_claim_still_marks_the_session_as_working_the_graph(graph):
@@ -703,6 +705,9 @@ def test_comment_check_flags_long_docstrings_narration_and_density():
     out = hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2  # was fixed 8 Nov"}})
     assert "Trim now" in out["hookSpecificOutput"]["additionalContext"]
     assert hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2"}}) is None
+    assert hooks.comment_problems("b.py", 'text = "  # previously enabled"') == []    # a mark inside a string
+    header = "\n".join([f"#define K{i} {i}" for i in range(6)] + [f"typedef int t{i};" for i in range(10)])
+    assert hooks.comment_problems("a.h", header) == []
     assert learn.report(entries=[])["hits"] == {"L145": 1}
 
 
@@ -741,6 +746,9 @@ def test_slot_release_records_expected_and_actual_minutes(tmp_path):
     assert slots.release(sid, root=tmp_path)
     t = [r for r in learn.records() if r["kind"] == "timing"]
     assert t[0]["job"] == "g5" and t[0]["expected_min"] == 10 and t[0]["actual_min"] < 1
+    sid, _ = slots.acquire("g6", "light", 0.1, 1, root=tmp_path, mem=lambda: (64, 60))
+    assert slots.holders(tmp_path, now=datetime.now() + timedelta(minutes=3)) == []     # an overrun dropped by status
+    assert [r["actual_min"] >= 2.9 for r in learn.records() if r.get("job") == "g6"] == [True]
 
 
 def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
@@ -755,3 +763,4 @@ def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
     src.write_text("python - <<EOF\nprint(open('a').read())\nEOF\n", encoding="utf-8")
     ranked = [i for _, i, *_ in memlint.lints_for([src], shared=mem)]
     assert ranked[0] == "L3" and set(ranked[1:]) == {"L1", "L2"}                  # named file first
+    assert memlint.lints_for([tmp_path / "new" / "run_job.sh"], shared=mem)[0][1] == "L3"   # not written yet
