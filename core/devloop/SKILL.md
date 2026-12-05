@@ -26,7 +26,7 @@ the one that governs a step before acting, and before reporting done check the w
 3. Before a todo goal, grep `context.md`, `context-archive.md`, `decisions.md`, the repo and its history (and the
    commit queue, if installed) for its number and keywords; finish what exists instead of redoing it.
 4. **Claim the task** before working on it: `taskgraph.py <tasks.json> claim <id> <agent>:<first 8 chars of the
-   session or thread id> [hours]` (two sessions are two agents). Refused: another agent holds it; pick another
+   session id> [hours]` (two sessions are two agents). Refused: another agent holds it; pick another
    task or review it read-only. `renew` a long task; end with `done <id> <agent-id>`, `drop` or `release`. A goal
    with no task gets one first. Delegated work and reviews: `agent-threads`.
 5. Re-read this skill at each goal start, after compaction, and before reporting a goal done.
@@ -61,7 +61,8 @@ the one that governs a step before acting, and before reporting done check the w
 - **Stopping** (owner, 6 Dec 2026): while I hold a task or an agent task is free, I keep working; the Stop hook sends
   me back otherwise. I stop only when the owner says so, for an owner question, every free task waiting on a job, review or another agent, a
   budget or round limit, or the same task failing twice, and then end the message with `Stopping: <reason>`. Never
-  write that line to get out of work. After compaction, read `handoff.md` and the hook's `handoff-auto.md` first.
+  write that line to get out of work. After compaction, read `handoff.md` and the hook's `handoff-auto-<session8>.md` first. Claims use the harness
+  session id (Claude Code: the transcript file name), not a thread id, or the hooks can't see them.
 - Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless
   delegated: `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or
   quota compute beyond approved runs, deleting their files, changes to their setup.
