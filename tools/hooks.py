@@ -118,20 +118,24 @@ def comment_problems(path, text):
     comments = [c for ln in text.splitlines() if (c := full_or_trailing_comment(ln, suffix))]
     found += [f"narration comment: `{c[:80]}`" for c in comments if NARRATION.search(c)]
     code = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    whole = [ln for ln in code if ln.startswith(("#", "//")) and not ln.startswith("#!")]
+    whole = [ln for ln in code if ln.startswith(comment_mark(suffix)) and not ln.startswith("#!")]
     if len(code) >= 15 and len(whole) >= 6 and len(whole) > 0.25 * len(code):
         found.append(f"{len(whole)} comment-only lines in {len(code)} non-blank lines")
     return found
 
 
+def comment_mark(suffix):
+    return "#" if suffix in (".py", ".sh", ".ps1", ".rb") else "//"
+
+
 def full_or_trailing_comment(line, suffix):
-    marks = ("#",) if suffix in (".py", ".sh", ".ps1", ".rb") else ("//",)
-    s = line.strip()
-    for mk in marks:
-        if s.startswith(mk) and not s.startswith(("#!", "# noqa", "# type:", "# -*-")):
-            return s[len(mk):].strip()
-        if f"  {mk} " in line:
-            return line.split(f"  {mk} ", 1)[1].strip()
+    mk, s = comment_mark(suffix), line.strip()
+    if s.startswith(mk) and not s.startswith(("#!", "# noqa", "# type:", "# -*-")):
+        return s[len(mk):].strip()
+    if f"  {mk} " in line:
+        before, after = line.split(f"  {mk} ", 1)
+        if before.count('"') % 2 == 0 and before.count("'") % 2 == 0:   # an odd quote count: the mark is in a string
+            return after.strip()
     return None
 
 
@@ -226,7 +230,7 @@ def stop(event, path=None):
     NUDGES.parent.mkdir(parents=True, exist_ok=True)
     with taskgraph.locked(NUDGES):
         counts = json.loads(NUDGES.read_text(encoding="utf-8")) if NUDGES.exists() else {}
-        last = counts.get(sid8, {})
+        last = counts.get(sid8) if isinstance(counts.get(sid8), dict) else {}    # older versions stored a bare int
         n = last.get("n", 0) if last.get("mark") == mark else 0     # progress since the last nudge resets the cap
         if n >= cap:
             return None

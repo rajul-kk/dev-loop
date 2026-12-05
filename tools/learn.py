@@ -82,23 +82,27 @@ def timing(job, cls, expected_min, actual_min, log=None):
 def scan(events=None, log=None):
     """New incidents from the last 7 days of the event log: FAIL verdicts and failed job ends (each once)."""
     import eventlog
-    seen = {r.get("key") for r in records(log)}
+    import taskgraph
     since = (now() - timedelta(days=7)).replace(tzinfo=None)
     ev = Path(events or eventlog.LOG)
     new = []
-    for p in (ev.with_name(ev.stem + ".1.jsonl"), ev):
-        for e in records(p):
-            try:
-                at = datetime.fromisoformat(e["t"]).replace(tzinfo=None)
-            except (KeyError, ValueError):
-                continue
-            fail = "FAIL" if e.get("verdict") == "FAIL" else "rc" if e.get("event") == "end" else None
-            failed = fail == "FAIL" or (fail == "rc" and str(e.get("rc", "0")) != "0")
-            key = f"{e.get('job')}|{fail}"
-            if at >= since and failed and key not in seen:
-                seen.add(key)
-                details = {k: v for k, v in e.items() if k not in ("t", "job", "event")}
-                new.append(incident("eventlog", f"{e.get('job')} {e.get('event')} {details}", log, key=key))
+    lock = Path(log or LOG)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with taskgraph.locked(lock):    # sessions start together; each would add the same incidents
+        seen = {r.get("key") for r in records(log)}
+        for p in (ev.with_name(ev.stem + ".1.jsonl"), ev):
+            for e in records(p):
+                try:
+                    at = datetime.fromisoformat(e["t"]).replace(tzinfo=None)
+                except (KeyError, ValueError):
+                    continue
+                fail = "FAIL" if e.get("verdict") == "FAIL" else "rc" if e.get("event") == "end" else None
+                failed = fail == "FAIL" or (fail == "rc" and str(e.get("rc", "0")) != "0")
+                key = f"{e.get('job')}|{fail}"
+                if at >= since and failed and key not in seen:
+                    seen.add(key)
+                    details = {k: v for k, v in e.items() if k not in ("t", "job", "event")}
+                    new.append(incident("eventlog", f"{e.get('job')} {e.get('event')} {details}", log, key=key))
     return new
 
 

@@ -104,9 +104,14 @@ def holders(root=ROOT, now=None):
             print(f"slots: skipping unreadable holder {f.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue
         if pid_alive(h.get("pid")) is False or too_old:
-            f.unlink(missing_ok=True)
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                continue
             if h["cls"] == "heavy":
                 _drop_heavy_dir(root, h["id"])
+            if too_old:
+                _record_timing(h, now)    # overruns matter most to the estimates and never reach release
             continue
         out.append(h)
     return out
@@ -171,13 +176,16 @@ def release(sid, root=ROOT):
         f.unlink()
         if h["cls"] == "heavy":
             _drop_heavy_dir(root, sid)
+    _record_timing(h, datetime.now())
+    return True
+
+
+def _record_timing(h, now):
     try:
         import learn
-        mins = (datetime.now() - datetime.fromisoformat(h["start"])).total_seconds() / 60
-        learn.timing(h["job"], h["cls"], h["expected_min"], mins)
+        learn.timing(h["job"], h["cls"], h["expected_min"], (now - datetime.fromisoformat(h["start"])).total_seconds() / 60)
     except (OSError, KeyError, ValueError) as exc:
         print(f"slots: timing not recorded: {exc}", file=sys.stderr)
-    return True
 
 
 def main(argv):
