@@ -746,6 +746,14 @@ def test_scan_turns_failed_jobs_and_fail_verdicts_into_incidents_once(tmp_path, 
     assert held == [True]                                                          # check-and-append under the lock
 
 
+def test_status_learning_line_survives_a_held_scan_lock(tmp_path, monkeypatch):
+    import loop
+    import memlint
+    monkeypatch.setattr(memlint, "lint_entries", lambda *a: [])
+    monkeypatch.setattr(learn, "scan", lambda: (_ for _ in ()).throw(SystemExit("learning.jsonl.lock is held")))
+    assert "scan skipped" in loop.learning_section()["line"]
+
+
 def test_slot_release_records_expected_and_actual_minutes(tmp_path):
     sid, _ = slots.acquire("g5", "light", 0.1, 10, root=tmp_path, mem=lambda: (64, 60))
     assert slots.release(sid, root=tmp_path)

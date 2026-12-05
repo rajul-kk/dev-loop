@@ -115,7 +115,10 @@ SECTIONS = [("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs
 
 def learning_section():
     import learn
-    learn.scan()
+    try:
+        learn.scan()
+    except SystemExit as exc:    # a scan killed by a hook timeout leaves its lock for up to 60 s
+        return {"line": f"{learn.summary(learn.report())} | scan skipped: {exc}"}
     return {"line": learn.summary(learn.report())}
 
 
