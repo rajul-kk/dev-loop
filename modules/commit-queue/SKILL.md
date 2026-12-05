@@ -21,7 +21,7 @@ No hand commit or push in a queued repo, and never push, add a remote or create 
    Per-repo message rules: LOCAL.
 4. **Queue only after every write in the batch succeeded**: queue.py snapshots content now (git hash-object); a
    later fix needs a new queued commit.
-   `python <commit queue>/queue.py <folder> "<msg>" <paths...>`; untrack while keeping the file: `rm:<path>`.
+   `python <commit queue>/queue.py <folder> "<msg>" <paths...>`; untrack while keeping the file: `rm:<path>`, one file per path (a folder is refused: git would remove nothing); a file an earlier queued commit adds may be untracked before it lands.
 5. Mark the task done in `tasks.json` and `goals.md` in the same step; append 3-5 lines to `context.md`.
 
 Notes stay untracked or gitignored: goals.md, ambitions.md, context.md, handoff.md, untangle logs, audits, drafts.
