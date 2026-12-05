@@ -113,9 +113,14 @@ SECTIONS = [("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs
             ("skills", lambda a: skillcheck.check())]
 
 
+NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown only with their module installed
+
+
 def status(a):
     out = {}
     for name, fn in SECTIONS:
+        if name in NEEDS and NEEDS[name] not in CFG["modules"]:
+            continue
         try:
             out[name] = fn(a)
         except Exception as exc:  # noqa: BLE001  one broken source must not hide the others
@@ -146,15 +151,16 @@ def show(r):
         low = CFG["disk_low_gb"]
         print("disk free:", ", ".join(f"{d} {g} GB{f' LOW (under {low:g} GB): writes may fail' if g < low else ''}"
                                       for d, g in m["disk_free_gb"].items()))
-    tm = r["timer"]
-    if "error" in tm:
+    tm = r.get("timer")
+    if tm and "error" in tm:
         print("timer:", tm["error"])
-    else:
+    elif tm:
         print("timer:", "alive" if tm["alive"] else "NOT RUNNING")
         for repo, f in tm["folders"].items():
             print(f"  {repo}: {f['done']}, next due {f['due']}, unpushed {f['unpushed']}")
-    w = r["watches"]
-    print("watches:", w["error"] if isinstance(w, dict) else ", ".join(f"{x['id']} {x['state']}" for x in w) or "none")
+    if "watches" in r:
+        w = r["watches"]
+        print("watches:", w["error"] if isinstance(w, dict) else ", ".join(f"{x['id']} {x['state']}" for x in w) or "none")
     mm = r["memory"]
     print("memory:", mm["error"] if isinstance(mm, dict) else f"{len(mm)} problems (python memlint.py)" if mm else "ok")
     sk = r.get("skills", [])

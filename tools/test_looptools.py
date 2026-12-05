@@ -174,6 +174,19 @@ def test_loop_status_sections(tmp_path, monkeypatch):
     assert loop.disks(("D:/",), usage=lambda d: loop.shutil._ntuple_diskusage(10, 7, 3 * 2**30)) == {"D:": 3.0}
 
 
+def test_status_leaves_out_commit_queue_sections_without_the_module(monkeypatch, capsys):
+    import loop
+    monkeypatch.setattr(loop, "SECTIONS", [(n, lambda a: {"error": "x"}) for n in ("tasks", "jobs", "machine", "timer",
+                                                                                   "watches", "memory", "skills")])
+    monkeypatch.setitem(loop.CFG, "modules", [])
+    r = loop.status(None)
+    assert "timer" not in r and "watches" not in r and "tasks" in r
+    loop.show(r)
+    assert "timer:" not in capsys.readouterr().out
+    monkeypatch.setitem(loop.CFG, "modules", ["commit-queue"])
+    assert "timer" in loop.status(None)
+
+
 def test_lock_held_sees_another_holder(tmp_path):
     import loop
     p = tmp_path / "x.lock"
@@ -406,16 +419,16 @@ def test_claims_keep_other_agents_off_until_they_expire(tmp_path):
     tg.claim(p, "a", "opus", 1, at=t0)
     assert tg.load(p)["a"]["status"] == "running" and tg.ready(tg.load(p)) == []
     with pytest.raises(SystemExit, match="claimed by opus"):
-        tg.claim(p, "a", "sol", at=t0 + timedelta(minutes=30))
+        tg.claim(p, "a", "rev", at=t0 + timedelta(minutes=30))
     with pytest.raises(SystemExit, match="claimed by opus"):
-        tg.finish(p, "a", "done", "sol", at=t0 + timedelta(minutes=30))
+        tg.finish(p, "a", "done", "rev", at=t0 + timedelta(minutes=30))
     tg.claim(p, "a", "opus", 2, renew=True, at=t0 + timedelta(minutes=50))           # renew keeps the start
     assert tg.load(p)["a"]["claim"]["at"] == t0.isoformat(timespec="seconds")
     later = t0 + timedelta(hours=3)
     assert tg.claim_state(tg.load(p)["a"], later)[0] == "expired"
-    c = tg.claim(p, "a", "sol", at=later)                                            # expired: may take over
+    c = tg.claim(p, "a", "rev", at=later)                                            # expired: may take over
     assert c["took_over_from"] == "opus"
-    tg.finish(p, "a", "done", "sol", at=later)
+    tg.finish(p, "a", "done", "rev", at=later)
     assert "claim" not in tg.load(p)["a"] and tg.ready(tg.load(p)) == ["b"]
     assert not (tmp_path / "tasks.json.lock").exists() and not (tmp_path / "tasks.json.tmp").exists()
 
@@ -571,6 +584,18 @@ def test_instruction_block_with_one_marker_is_refused(tmp_path):
     f.write_text("mine\n" + install.BEGIN + "\nold\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="only one of the devstack markers"):
         install.instructions_plan({"instruction_files": [str(f)]}, tmp_path)
+
+
+def test_instruction_block_adds_rules_only_for_installed_modules(tmp_path):
+    import install
+    (tmp_path / "ALWAYS.md").write_text("core rules", encoding="utf-8")
+    for m in ("jobs", "commit-queue"):
+        (tmp_path / "modules" / m).mkdir(parents=True)
+        (tmp_path / "modules" / m / "ALWAYS.md").write_text(f"{m} rules", encoding="utf-8")
+    f = tmp_path / "CLAUDE.md"
+    [step] = install.instructions_plan({"instruction_files": [str(f)]}, tmp_path, ["jobs"])
+    text = step["text"]
+    assert "core rules" in text and "jobs rules" in text and "commit-queue rules" not in text
 
 
 def test_rollback_also_undoes_config_and_local(tmp_path):

@@ -141,13 +141,15 @@ def guard_plan(cfg):
 BEGIN, END = "<!-- devstack:always-on BEGIN (written by install.py from ALWAYS.md) -->", "<!-- devstack:always-on END -->"
 
 
-def instructions_plan(cfg, root):
-    """The always-on rules (ALWAYS.md) as a marked block in each harness's global instruction file, so harnesses
-    without our hooks or skills still carry the hard rules; text outside the block is kept."""
+def instructions_plan(cfg, root, modules=()):
+    """The always-on rules (ALWAYS.md, plus modules/<m>/ALWAYS.md for each installed module) as a marked block in
+    each harness's global instruction file, so harnesses without our hooks or skills still carry the hard rules;
+    text outside the block is kept."""
     src = root / "ALWAYS.md"
     if not src.exists():
         return []
-    body = src.read_text(encoding="utf-8").strip()
+    parts = [src] + [p for m in modules if (p := root / "modules" / m / "ALWAYS.md").exists()]
+    body = "\n".join(p.read_text(encoding="utf-8").strip() for p in parts)
     for key in ("tools_dir", "skills_dir"):
         body = body.replace("{" + key + "}", Path(cfg.get(key, root)).as_posix())
     block = f"{BEGIN}\n{body}\n{END}\n"
@@ -250,7 +252,7 @@ def main(argv=None):
         unknown = sorted(set(modules) - set(on_disk))
         if unknown:
             ap.error(f"unknown modules {unknown}; available: {on_disk}")
-    steps = skill_plan(cfg, modules) + hook_plan(cfg) + guard_plan(cfg) + instructions_plan(cfg, root)
+    steps = skill_plan(cfg, modules) + hook_plan(cfg) + guard_plan(cfg) + instructions_plan(cfg, root, modules)
     if not cfg_file.exists() or modules != cfg["modules"]:
         steps.insert(0, {"do": "config", "path": str(cfg_file), "modules": modules})
     if not (root / "LOCAL.md").exists() and (root / "LOCAL.example.md").exists():
