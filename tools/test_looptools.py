@@ -383,7 +383,7 @@ def test_install_links_skills_replaces_copies_and_rolls_back(tmp_path, monkeypat
     assert (acct / "skills" / "jobs" / "SKILL.md").read_text(encoding="utf-8").startswith("---")
     hooks = json.loads((acct / "settings.json").read_text(encoding="utf-8"))
     assert hooks["other"] == 1 and hooks["hooks"]["PreToolUse"][0]["matcher"] == "Bash|PowerShell"
-    assert len(hooks["hooks"]["PreToolUse"]) == 1 and set(hooks["hooks"]) == set(install.HOOKS)
+    assert len(hooks["hooks"]["PreToolUse"]) == 1 and set(hooks["hooks"]) == {h[0] for h in install.HOOKS}
     assert install.skill_plan(cfg, cfg["modules"]) + install.hook_plan(cfg) == []      # second run: nothing
     rec = tmp_path / "rec.json"
     rec.write_text(json.dumps({"steps": done}), encoding="utf-8")
@@ -662,3 +662,16 @@ def test_pre_compact_writes_a_snapshot_and_steers_the_summary(graph, tmp_path):
     assert "held by this session: a" in snap and "> Running g12 dry run" in snap and "handoff.md: missing" in snap
     assert isinstance(out, str) and "holds (a)" in out and "handoff-auto.md" in out
     assert hooks.pre_compact({"session_id": "ffff0000-1", "cwd": str(graph.parent)}) is None
+
+
+def test_comment_check_flags_long_docstrings_narration_and_density():
+    long_doc = 'def f(x):\n    """One.\n\n    Two.\n    Three.\n    """\n    return x\n'
+    assert hooks.comment_problems("a.py", long_doc) == ["a 4-line docstring under `f`"]
+    assert hooks.comment_problems("a.py", 'def f(x):\n    """One line."""\n    return x  # why: x is pinned\n') == []
+    assert "narration" in hooks.comment_problems("a.js", "let a = 1;\n// changed from 2 after the review\n")[0]
+    assert hooks.comment_problems("a.md", "# previously this was wrong") == []      # docs are not code
+    dense = "\n".join(["# note"] * 6 + ["x = 1"] * 12)
+    assert hooks.comment_problems("a.py", dense) == ["6 comment-only lines in 18 non-blank lines"]
+    out = hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2  # was fixed 8 Nov"}})
+    assert "Trim now" in out["hookSpecificOutput"]["additionalContext"]
+    assert hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2"}}) is None

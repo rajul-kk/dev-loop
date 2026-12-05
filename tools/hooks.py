@@ -1,5 +1,5 @@
-"""Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check | stop | pre-compact
-(behaviour: README.md)."""
+"""Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check | comment-check | stop |
+pre-compact (behaviour: README.md)."""
 import json
 import re
 import sys
@@ -14,6 +14,14 @@ from gitguard import norm, plans  # noqa: E402
 SCHED = Path(CFG["commit_schedule"])
 MEMORY_DIRS = (Path(CFG["memory_dir"]).name, r"\memory" + "\\", "/memory/")
 NUDGES = Path(CFG["events_log"]).parent / "stop-nudges.json"
+CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".ps1", ".rs", ".go", ".c", ".cc", ".cpp", ".h", ".java", ".rb"}
+DEF_DOC = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)[^\n]*:[ \t]*\n\s*[rbuRBU]?(\"\"\"|''')(.*?)\2",
+                     re.MULTILINE | re.DOTALL)
+NARRATION = re.compile(r"\b(previously|now (?:uses|does|returns|takes)|changed (?:from|to)|"
+                       r"was (?:added|changed|removed|fixed|wrong)|(?:per|after|from) (?:the )?(?:review|owner)|"
+                       r"review (?:round|finding)|reviewer (?:asked|said|found)|as requested|we (?:added|changed|now)|"
+                       r"(?:fixed|changed|added|removed) (?:on )?\d{1,2} [A-Z][a-z]{2}|R\d+ (?:finding|fix))\b",
+                       re.IGNORECASE)
 STOP_REASON = re.compile(r"^\W*Stopping:\s*(\S.*)", re.MULTILINE | re.IGNORECASE)
 
 # the tool must be the command word: `cat > patch.py <<EOF` copies text verbatim and is fine
@@ -93,6 +101,49 @@ def memory_check(event):
     text = ("memlint after this memory edit:\n" + "\n".join(found[:20]) +
             f"\n(INDEX.md is the source: `python {(HERE / 'memlint.py').as_posix()} --fix` rewrites the copies.)")
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
+
+
+def comment_problems(path, text):
+    """Lines that break devloop step 2 (comments minimal) in code just written: long docstrings, narration, density."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in CODE_EXT:
+        return []
+    found = []
+    if suffix == ".py":
+        for m in DEF_DOC.finditer(text):
+            if (n := m.group(3).strip().count("\n") + 1) > 3:
+                found.append(f"a {n}-line docstring under `{m.group(1)}`")
+    comments = [c for ln in text.splitlines() if (c := full_or_trailing_comment(ln, suffix))]
+    found += [f"narration comment: `{c[:80]}`" for c in comments if NARRATION.search(c)]
+    code = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    whole = [ln for ln in code if ln.startswith(("#", "//")) and not ln.startswith("#!")]
+    if len(code) >= 15 and len(whole) >= 6 and len(whole) > 0.25 * len(code):
+        found.append(f"{len(whole)} comment-only lines in {len(code)} non-blank lines")
+    return found
+
+
+def full_or_trailing_comment(line, suffix):
+    marks = ("#",) if suffix in (".py", ".sh", ".ps1", ".rb") else ("//",)
+    s = line.strip()
+    for mk in marks:
+        if s.startswith(mk) and not s.startswith(("#!", "# noqa", "# type:", "# -*-")):
+            return s[len(mk):].strip()
+        if f"  {mk} " in line:
+            return line.split(f"  {mk} ", 1)[1].strip()
+    return None
+
+
+def comment_check(event):
+    ti = event.get("tool_input", {})
+    path = str(ti.get("file_path", ""))
+    text = "\n".join([ti.get("content") or "", ti.get("new_string") or ""] +
+                     [e.get("new_string", "") for e in ti.get("edits") or []])
+    found = comment_problems(path, text)
+    if not found:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
+        f"comment-check on {path} (devloop step 2: a one-line docstring, plus usage for scripts; a comment only "
+        "where the code can't say why; no history or review narration). Trim now:\n- " + "\n- ".join(found[:8]))}}
 
 
 def session(event):
@@ -221,8 +272,8 @@ def pre_compact(event, path=None):
             f"task graph with devloop.")
 
 
-HOOKS = {"session": session, "bash-guard": bash_guard, "memory-check": memory_check, "stop": stop,
-         "pre-compact": pre_compact}
+HOOKS = {"session": session, "bash-guard": bash_guard, "memory-check": memory_check, "comment-check": comment_check,
+         "stop": stop, "pre-compact": pre_compact}
 
 
 def main(name):

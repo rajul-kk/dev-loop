@@ -20,13 +20,14 @@ import stackconfig
 
 HERE = Path(__file__).resolve().parent
 STATE = Path.home() / ".devstack"
-HOOKS = {   # event: (matcher or None, hooks.py name, timeout s)
-    "SessionStart": (None, "session", 20),
-    "PreToolUse": ("Bash|PowerShell", "bash-guard", 10),
-    "PostToolUse": ("Edit|Write", "memory-check", 15),
-    "Stop": (None, "stop", 15),
-    "PreCompact": (None, "pre-compact", 15),
-}
+HOOKS = [   # (event, matcher or None, hooks.py name, timeout s)
+    ("SessionStart", None, "session", 20),
+    ("PreToolUse", "Bash|PowerShell", "bash-guard", 10),
+    ("PostToolUse", "Edit|Write", "memory-check", 15),
+    ("PostToolUse", "Edit|Write|MultiEdit", "comment-check", 10),
+    ("Stop", None, "stop", 15),
+    ("PreCompact", None, "pre-compact", 15),
+]
 
 
 def make_link(link, target):
@@ -77,7 +78,7 @@ def hooks_wanted(settings, tools=HERE):
     """settings.json content with the stack's hooks present; returns (new dict, changed?)."""
     new = json.loads(json.dumps(settings))
     hooks = new.setdefault("hooks", {})
-    for event, (matcher, name, timeout) in HOOKS.items():
+    for event, matcher, name, timeout in HOOKS:
         cmd = f"python {(Path(tools) / 'hooks.py').as_posix()} {name}"
         entries = hooks.setdefault(event, [])
         mine = [e for e in entries if any(f"hooks.py {name}" in h.get("command", "") for h in e.get("hooks", []))]
