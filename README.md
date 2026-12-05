@@ -18,7 +18,7 @@ The core assumes one agent; everything for more than one is an [add-on](#add-ons
 | lose the thread between sessions and after compaction | the project's state lives in files, not the chat; a handoff brief is rewritten before a session ends and read first on resume | project files below, `handoff` |
 | redo work that already exists | before a goal, grep the log and the repo for it; finish what is there | `devloop` (goal start) |
 | drift from the long-term aim | ambitions with ids, broken into chained tasks; confidence re-stated after each goal; an ambition with no live goal is flagged; contrary results, dropped tasks or changed scope trigger a re-plan, logged in `decisions.md` | `devloop` (Goals), `taskgraph.py` |
-| repeat the same bug class | every new bug class or near-miss becomes a lint, applied before the next change and pruned once per gate | `devloop` steps 0 and 5, `memlint.py` |
+| repeat the same bug class | every fixed review finding, failed job and FAIL verdict is logged as an incident that stays open until it becomes a new or wider lint, a repeat counted against the lint that missed it, or a stated "nothing to learn"; lints are ranked for each change by what its files contain; a lint missed twice is flagged to become a check; job estimates are compared with actual run times | `devloop` steps 0, 3 and 5, `learn.py`, `memlint.py` |
 | let code tangle as it grows | a mandatory untangle pass over the code each change touched | `devloop` step 4 |
 | leave docs saying the old thing | a docs-update step finds stale text by grep, not memory | `devloop` step 6 |
 | overstate results | registered gates (bar fixed before the run, scored once); every number in a write-up cites its output | `gate`, `review-round` (claim check) |

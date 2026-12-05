@@ -14,10 +14,16 @@ import codegraph  # noqa: E402
 import eventlog  # noqa: E402
 import gitguard  # noqa: E402
 import hooks  # noqa: E402
+import learn  # noqa: E402
 import memlint  # noqa: E402
 import receipts  # noqa: E402
 import slots  # noqa: E402
 import taskgraph  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _learn_log(tmp_path, monkeypatch):
+    monkeypatch.setattr(learn, "LOG", tmp_path / "learning.jsonl")
 
 
 # ---- 1 task graph ----
@@ -697,3 +703,55 @@ def test_comment_check_flags_long_docstrings_narration_and_density():
     out = hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2  # was fixed 8 Nov"}})
     assert "Trim now" in out["hookSpecificOutput"]["additionalContext"]
     assert hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2"}}) is None
+    assert learn.report(entries=[])["hits"] == {"L145": 1}
+
+
+# ---- learning log ----
+def test_findings_decisions_and_the_report(tmp_path):
+    log, known = tmp_path / "l.jsonl", {"L1", "L2"}
+    entries = [("L1", "a", "manual", "f", ""), ("L2", "b", "hooks.py", "f", "")]
+    a = learn.finding("repoA", "should", "off-by-one in the window", "new", log)
+    learn.finding("repoA", "blocker", "renamed key read by old name", "L1", log, known)
+    learn.finding("repoB", "should", "renamed column", "L1", log, known)
+    assert [r["id"] for r in learn.open_incidents(log)] == [a]
+    with pytest.raises(SystemExit, match="not a lint id"):
+        learn.decide(a, "lint", "L9", "new lint", log, known)
+    learn.decide(a, "widened", "L2", "same class as L2", log, known)
+    learn.hit("L2", "x.py", log)
+    learn.timing("g1", "medium", 30, 45, log)
+    r = learn.report(log, entries=entries)
+    assert r["open"] == [] and r["repeats"] == {"L1": 2} and r["hits"] == {"L2": 1}
+    assert r["make_check"] == ["L1"] and r["enforced"] == (1, 2) and r["timing"] == {"medium": (1, 1.5)}
+    assert "make a check: L1" in learn.summary(r)
+
+
+def test_scan_turns_failed_jobs_and_fail_verdicts_into_incidents_once(tmp_path):
+    ev, log = tmp_path / "events.jsonl", tmp_path / "l.jsonl"
+    t = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    ev.write_text("\n".join(json.dumps(e) for e in [
+        {"t": t, "job": "g1", "event": "end", "rc": "0"}, {"t": t, "job": "g2", "event": "end", "rc": "oom"},
+        {"t": t, "job": "g3", "event": "recorded", "verdict": "FAIL"},
+        {"t": "2020-01-01T00:00:00", "job": "old", "event": "end", "rc": "1"}]), encoding="utf-8")
+    assert len(learn.scan(ev, log)) == 2 and learn.scan(ev, log) == []
+    assert {r["key"] for r in learn.open_incidents(log)} == {"g2|rc", "g3|FAIL"}
+
+
+def test_slot_release_records_expected_and_actual_minutes(tmp_path):
+    sid, _ = slots.acquire("g5", "light", 0.1, 10, root=tmp_path, mem=lambda: (64, 60))
+    assert slots.release(sid, root=tmp_path)
+    t = [r for r in learn.records() if r["kind"] == "timing"]
+    assert t[0]["job"] == "g5" and t[0]["expected_min"] == 10 and t[0]["actual_min"] < 1
+
+
+def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
+    mem = tmp_path / "mem"
+    mem.mkdir()
+    (mem / "code-lints-io.md").write_text(
+        "- **L1 Heredocs break on backslashes.** A heredoc fed to python rereads escapes.\n"
+        "- **L2 Name the encoding.** Every open names its encoding.\n"
+        "- **L3 Launchers log.** run_job.sh creates its log folder.\n", encoding="utf-8")
+    (mem / "architecture-lints.md").write_text("", encoding="utf-8")
+    src = tmp_path / "run_job.sh"
+    src.write_text("python - <<EOF\nprint(open('a').read())\nEOF\n", encoding="utf-8")
+    ranked = [i for _, i, *_ in memlint.lints_for([src], shared=mem)]
+    assert ranked[0] == "L3" and set(ranked[1:]) == {"L1", "L2"}                  # named file first

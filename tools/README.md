@@ -11,7 +11,8 @@ the behaviour.
 | `with_slot.sh` | run a command under a slot with a log (the caller detaches it) |
 | `eventlog.py` | append-only event log shared by jobs and sessions |
 | `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
-| `memlint.py` | drift checks for memory files and the lint lists |
+| `memlint.py` | drift checks for memory files and the lint lists; ranks the lints that fit given files |
+| `learn.py` | the learning log: incidents, what each taught, lint hits, job timing |
 | `codegraph.py` | import graph and git co-change for untangle |
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
 | `hooks.py`, `gitguard.py` | harness hooks and git hooks that enforce the hard rules |
@@ -67,6 +68,23 @@ Finds INDEX.md lines that differ from an account's MEMORY.md copy (`--fix` rewri
 ranges ("L1-Lnn", "A1-Ann") that don't match the lint files, repeated lint ids, and two memory files sharing a run of words. Links to unwritten memories are not errors.
 `lints` prints the lint table; `next L|A` the next free id (retired ids stay taken); `prune [logs]` (default: the config's `lint_logs`) lists manual lints no log cites,
 likely duplicates and tool-named lints without "Enforced by"; `retire` moves one to `lints-retired.md`.
+`lints --for <files>` ranks lints by the words they share with the files, each weighted by how few lints use it, and
+puts first any lint that names one of the files; it prints the top 15 with the shared words.
+
+## learn.py
+
+One JSON line per record in `learn_log` (default `~/.devstack/learning.jsonl`; never rotated, unlike the event log):
+
+| Record | Written by | Holds |
+|---|---|---|
+| incident | `finding` (a fixed review blocker or should), `scan` (in each `loop.py status`: a FAIL verdict or an `end` with rc other than 0 in the last 7 days of the event log, once per job and kind) | id, source, what, repo, severity |
+| decision | `decide`, or `finding` naming an existing lint | the incident, `lint` (new), `widened`, `missed` (an existing lint should have caught it: a repeat) or `none` with why; a lint id must exist |
+| hit | `hooks.py` when bash-guard denies an L15 heredoc or comment-check flags L145 | lint, where |
+| timing | `slots.py release` | job, class, expected and actual minutes |
+
+`report` (and the status line) gives open incidents and the oldest age, repeats per lint in 30 days, hook hits in 30
+days, the enforced share of all lints, "make a check" (lints missed twice or more that no tool enforces) and, per job
+class, the median actual/expected time.
 
 ## codegraph.py
 
