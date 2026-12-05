@@ -14,20 +14,20 @@ before reporting done check the work against it and say which applied.
 
 | What | Where |
 |---|---|
-| Hard rules (no hand commit or push, no AI attribution, never kill another project's job) | the harness's global instructions; enforced by `<tools>/hooks.py` in every shell tool |
+| Hard rules (no AI attribution, no skipped git hooks; with the modules installed: no hand commit or push in a queued repo, never kill another project's job) | the harness's global instructions; enforced by `<tools>/hooks.py` in every shell tool |
 | Session status: tasks, jobs, RAM, disk, heavy lock, commit timer, watches, memory and skill drift | SessionStart hook (`loop.py status`); rerun `python <tools>/loop.py status` at each step |
 | Commit timer and push scheduler | the `commit-queue` module, if installed |
 
 ## Session or goal start
 
-1. Read the status block. After a reboot, restart the schedulers and relaunch dead jobs (`commit-queue`, `jobs`);
-   log it in `context.md`.
+1. Read the status block. After a reboot, restart the schedulers and relaunch dead jobs (`commit-queue`, `jobs`,
+   whichever are installed); log it in `context.md`.
 2. Resuming: read `handoff.md` first if it exists (`handoff`), then check its running jobs, files and next action
    against reality before acting on it; the records below win where they disagree.
    Read the project's `goals.md`, `ambitions.md`, the `context.md` tail and `tasks.json`
    (`python <tools>/taskgraph.py <tasks.json> next|blocked|done <id>|check`), plus the project files LOCAL names.
-3. Before a todo goal, grep `context.md`, the repo and the commit queue for its number and keywords; finish what
-   exists instead of redoing it.
+3. Before a todo goal, grep `context.md` and `context-archive.md`, `decisions.md`, the repo and its history (and
+   the commit queue, if installed) for its number and keywords; finish what exists instead of redoing it.
 4. **Claim the task before working on it**: `python <tools>/taskgraph.py <tasks.json> claim <id> <agent-id>
    [hours]`, where agent-id is `<agent>:<first 8 chars of the session or thread id>` (two sessions of the same model
    are different agents). A refused claim means another agent holds it: pick another task, or review it read-only.
@@ -64,10 +64,16 @@ before reporting done check the work against it and say which applied.
   draft part of one whose run must wait) and depth (carry each started task on to its next step as soon as its
   job, review or owner answer returns, rather than leaving it parked). While a long job runs, pick up another
   unblocked task instead of waiting; when two tasks compete for the same scarce resource, the one nearer a result
-  goes first.
+  goes first. With one agent, breadth comes from jobs, reviews and owner answers running while the agent works the
+  next task; it still writes one change at a time through the loop.
 - After a goal that serves an ambition, re-state that ambition's confidence (`ambition <aid> <confidence>` records
   it with the date; say "medium, because ..."); if it drops to low, say so and decide with the owner whether to
   retire it (`retire <aid> "<their words>"`).
+- **Re-plan an ambition**, not just its next goal, when: a result contradicts its approach, a task serving it is
+  dropped or blocked twice, a milestone (a group of its tasks) finishes, or its scope, budget or deadline changes.
+  Re-plan means: re-state confidence, re-chain its tasks in `tasks.json` (drop, add, reorder), check `plan`, and
+  record the change and its reason in `decisions.md`. A re-plan that changes direction or scope is a question for
+  the owner.
 - Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless delegated:
   `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or quota
   compute beyond approved runs, deleting their files, changes to their setup.
@@ -80,9 +86,9 @@ before reporting done check the work against it and say which applied.
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
 | 2 | Write the code, with tests, under the **ponytail** rules (the smallest complete change: reuse, stdlib, then the least new code; finish every caller, test and fixture it touches). **Comments minimal**: a one-line docstring (plus a usage line for scripts) and a comment only where the code can't say why (a unit, a shape, a non-obvious constraint); no history, version notes, gate or review narration (those go in the commit, draft or README). **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
 | 3 | Review round: my review, a second-model review (or the solo pass), first-pass triage, ledger | `review-round` (other agents: `agent-threads`) |
-| 4 | Fix and untangle (mandatory; one pass per gate over the code it touched) | `untangle-codebase` |
+| 4 | Fix and untangle (mandatory; one pass per gate over the code it touched; rules in `untangle.md` beside this file) | `untangle-codebase` |
 | 5 | Add lints (may be none): each new bug class or near-miss into its code-lint topic file or the architecture lints, with origin and `Predicted: ...; observed: ...`, under the id `memlint.py next L\|A` prints; widen an existing lint before adding one. Once per gate, `memlint.py prune`: merge near-duplicates, `retire <id> "<why>"` what no longer applies, add "Enforced by" where a tool or hook really checks it; an uncited lint is a candidate, not a verdict | `devloop` |
-| 6 | Docs update: every document the change makes stale is fixed in the same change (section below); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
+| 6 | Docs update: every document the change makes stale is fixed in the same change (`docs-update.md` beside this file); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
 | 7 | Last review (`/code-review low` or a focused re-read; claim check on any README, write-up or doc edited at step 6) | `review-round` |
 | 8 | Tests: lint and test suite green (LOCAL lists per-repo suites) | `devloop` |
 | 9 | Receipts for steps 3, 4, 7 | `review-round` |
@@ -91,52 +97,17 @@ before reporting done check the work against it and say which applied.
 | - | A pull request | `pr` |
 | - | Context near full, a session ending, or work moving to another thread | `handoff` |
 
-## Step 4: untangle
+## Records that last (untracked, in the project)
 
-The refactor itself follows the `untangle-codebase` skill (third-party, installed separately; any refactor skill
-that removes hidden and needless links can stand in). In this loop:
-
-- This is devloop step 4 and is mandatory: no commit before it has run on the code the change touched plus whatever
-  that links to. A new repo's first run covers the whole codebase as a goal of its own.
-- **One pass per gate** over the code the gate touched (its folder plus the package or scripts it changed or
-  calls), logged with the gate id, before the gate's commits.
-- The "Ask" step (Comments / Tests) is asked once per repo and the answer kept in the repo's decision log
-  (`docs/untangle-log.md`, untracked); LOCAL records the answers so far. Don't re-ask each iteration.
-- Evidence: `python <tools>/codegraph.py <repo> --paths ...` at the start and end; `/ponytail-debt` lists
-  `shortcut:` comments (each fixed or logged) and `/ponytail-audit` covers a whole-gate pass.
-- Behaviour unchanged at the end: tests plus a before/after run on real data (outputs by sha256).
-- Remove implicit state machines (mode flags, required call orders, module-level mutable state), tangled functions
-  (several jobs, boolean parameter lists) and tangled tests (several behaviours, order or shared state), in the
-  existing code too.
-- Receipt: `receipts.py untangle <paths>` (`review-round`).
-
-`context.md` also gets a line whenever a long job launches, fails, is relaunched or finishes (what, where, expected
-end, next action), and is checked against reality before any status report.
-
-## Step 6: docs update
-
-A result, design or code change is not done while a document still says the old thing. Before the last review:
-
-| Layer | What to update | Typical trigger |
+| File | Holds | Rule |
 |---|---|---|
-| In-code | docstrings, usage lines, `--help`, comments that state behaviour or numbers | a signature, default, flag or output changed |
-| Unit docs | the gate or module README, `draft.md`/`registration.md` status lines, file tables | a run finished, a file was added, moved or removed |
-| Repo docs | repo README, `docs/`, protocol or format specs, CHANGELOG if the repo keeps one | a public interface, case format, metric or tag changed |
-| Project ledgers (LOCAL names them) | findings, gates, failures, todo lists, `tasks.json`, `goals.md` headings | a verdict, finding, failure or task state changed |
-| Plans and reports | plan, protocol, report or thesis plans that cite the changed thing | a claim, number, scope or novelty statement moved |
+| `tasks.json`, `goals.md`, `ambitions.md` | status and order; goal prose; long-term aims | Goals, above |
+| `context.md` | the log: 3-5 lines per commit, a line per job launch, failure, relaunch or finish (what, where, expected end, next action) | checked against reality before any status report |
+| `context-archive.md` | older log entries | when `context.md` passes about 400 lines, move all but its newest 100 lines to the end of the archive (oldest first), leaving one line saying so; first copy anything still open into `goals.md`, `decisions.md` or `handoff.md` |
+| `decisions.md` | one row per decision: id (D1..), date, who decided (owner decisions quoted with their words), decision, why, evidence, supersedes | add a row for each owner decision, re-plan, reverted approach or design choice a later session could undo by mistake; never edit a row, supersede it |
+| `handoff.md` | the current state for the next session | `handoff`; a one-line summary per decision plus its `decisions.md` id; the full reason and evidence stay in the log |
 
-How:
-1. **Find what is stale, don't recall it:** grep the repo and LOCAL's project files for the gate id, the changed
-   names (functions, flags, files, tags) and every number the change replaced. Each hit is fixed or noted as still
-   true.
-2. **One source per fact:** a number lives in its record and its README; other docs cite that README instead of
-   copying the number. A copy found at step 1 is replaced by the citation where that is the smaller edit.
-3. **Write as the reader needs it:** `explain` rules (summary first, tables, plain words, every number cited).
-   Dated amendments, not silent rewrites, for frozen or registered documents (protocol after its freeze,
-   registrations always).
-4. **Untracked vs tracked:** ledgers and plans are often untracked; back them up before a large edit
-   (`<file>.bak-<date><tag>`). Tracked docs follow the commit queue and the attribution grep.
-5. The edits go through step 7's claim check like any write-up.
+Back up a ledger before a large edit (`<file>.bak-<date><tag>`).
 
 ## Ponytail (all code writing and development)
 
