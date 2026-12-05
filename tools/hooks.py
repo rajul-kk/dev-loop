@@ -1,5 +1,5 @@
 """Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check | comment-check | stop |
-pre-compact (behaviour: README.md)."""
+pre-compact | stuck (behaviour: README.md)."""
 import json
 import re
 import sys
@@ -14,6 +14,7 @@ from gitguard import norm, plans  # noqa: E402
 SCHED = Path(CFG["commit_schedule"])
 MEMORY_DIRS = (Path(CFG["memory_dir"]).name, r"\memory" + "\\", "/memory/")
 NUDGES = Path(CFG["events_log"]).parent / "stop-nudges.json"
+STUCK, STUCK_AT = Path(CFG["events_log"]).parent / "stuck.json", 3
 CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".ps1", ".rs", ".go", ".c", ".cc", ".cpp", ".h", ".java", ".rb"}
 DEF_DOC = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)[^\n]*:[ \t]*\n\s*[rbuRBU]?(\"\"\"|''')(.*?)\2",
                      re.MULTILINE | re.DOTALL)
@@ -222,32 +223,65 @@ def age(path):
 def stop(event, path=None):
     """Sends a session that worked the task graph back to work while it holds a task or agent tasks are free."""
     import eventlog
-    import taskgraph
     cap = CFG["stop_nudges"]
     path, sid8, left = graph_session(event, path)
     if not cap or not left or not (left[0] or left[1]):
+        return None
+    if event.get("background_tasks"):    # Claude Code wakes the session when one exits (eventlog.py wait)
+        eventlog.emit("stop-guard", "waiting", session=sid8)
         return None
     if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
         eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
         return None
     held, free, mark = left
-    NUDGES.parent.mkdir(parents=True, exist_ok=True)
-    with taskgraph.locked(NUDGES):
-        counts = json.loads(NUDGES.read_text(encoding="utf-8")) if NUDGES.exists() else {}
-        last = counts.get(sid8) if isinstance(counts.get(sid8), dict) else {}    # older versions stored a bare int
+    def step(last):
         n = last.get("n", 0) if last.get("mark") == mark else 0     # progress since the last nudge resets the cap
-        if n >= cap:
-            return None
-        counts = {k: counts[k] for k in list(counts)[-200:] if k != sid8} | {sid8: {"n": n + 1, "mark": mark}}
-        taskgraph.write_atomic(NUDGES, json.dumps(counts))
+        return None if n >= cap else {"n": n + 1, "mark": mark}
+    new = session_entry(NUDGES, sid8, step)
+    if new is None:
+        return None
     eventlog.emit("stop-guard", "nudge", session=sid8, held=held, free=free[:5])
     return {"decision": "block", "reason": (
-        f"devloop stop guard ({n + 1} of {cap} without progress): " +
+        f"devloop stop guard ({new['n']} of {cap} without progress): " +
         (f"you hold {', '.join(held)}; " if held else "") + (f"free agent tasks: {', '.join(free[:5])}. " if free else "") +
         f"Carry on: finish the held task or claim the next free one (`taskgraph.py {path.as_posix()} plan`). "
-        "Stop only when the owner says so, for an owner question, every free task waiting on a job, review or another "
-        "agent, a budget or round limit, or the same task failing twice: then end your message with a line "
-        "`Stopping: <reason>`.")}
+        "Waiting on jobs: start `eventlog.py wait <jobs>` in the background and end the turn; you are woken when "
+        "they finish. Stop only when the owner says so, for an owner question, every free task waiting on a "
+        "review or another agent, a budget or round limit, or the same task failing twice: then end your message "
+        "with a line `Stopping: <reason>`.")}
+
+
+def stuck(event):
+    """After the same tool call fails STUCK_AT times in one session, tells the agent to change approach."""
+    import hashlib
+    if event.get("is_interrupt"):
+        return None
+    sid8, tool = str(event.get("session_id", ""))[:8], event.get("tool_name", "?")
+    key = hashlib.sha1(json.dumps([tool, event.get("tool_input")], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    n = session_entry(STUCK, sid8, lambda mine: {**mine, key: mine.get(key, 0) + 1})[key]
+    if n % STUCK_AT:
+        return None
+    err = str(event.get("error", ""))[:300]
+    if n == STUCK_AT:
+        import learn
+        learn.incident("stuck", f"{tool} failed {n} times unchanged: {err}", session=sid8, key=f"stuck|{sid8}|{key}")
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": (
+        f"stuck-check: this exact {tool} call has now failed {n} times in this session (last error: {err}). Do not "
+        "run it again unchanged. Read the error, then change the command or approach, work another task, or, if the "
+        "task itself is failing for the second time, mark it blocked and stop with `Stopping: <reason>`. "
+        "An incident is open in the learning log for devloop step 5.")}}
+
+
+def session_entry(path, sid8, step):
+    """Under a lock, sets this session's entry in a per-session JSON file to step(old entry); None leaves it."""
+    import taskgraph
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with taskgraph.locked(path):
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        new = step(data.get(sid8) if isinstance(data.get(sid8), dict) else {})    # older versions stored a bare int
+        if new is not None:
+            taskgraph.write_atomic(path, json.dumps({k: data[k] for k in list(data)[-200:] if k != sid8} | {sid8: new}))
+    return new
 
 
 def last_texts(transcript, n=3, size=600):
@@ -286,7 +320,7 @@ def pre_compact(event, path=None):
 
 
 HOOKS = {"session": session, "bash-guard": bash_guard, "memory-check": memory_check, "comment-check": comment_check,
-         "stop": stop, "pre-compact": pre_compact}
+         "stop": stop, "pre-compact": pre_compact, "stuck": stuck}
 
 
 def main(name):

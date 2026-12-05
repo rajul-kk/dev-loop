@@ -27,6 +27,7 @@ HOOKS = [   # (event, matcher or None, hooks.py name, timeout s)
     ("PostToolUse", "Edit|Write|MultiEdit", "comment-check", 10),
     ("Stop", None, "stop", 15),
     ("PreCompact", None, "pre-compact", 15),
+    ("PostToolUseFailure", None, "stuck", 10),
 ]
 
 
