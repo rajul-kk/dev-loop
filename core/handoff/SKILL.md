@@ -17,7 +17,8 @@ Overwrite it; the old one is history in `context.md`. Add one `context.md` line:
 
 1. **Goal**: the top goal of `goals.md` and where it stands, in two sentences.
 2. **Done this session**: files changed (abs paths), queued commits (numbers), receipts recorded.
-3. **Decisions made**: with who made them; owner decisions quoted with their words and date.
+3. **Decisions made**: one line each with who made it and its `decisions.md` id (`devloop`, Records); owner
+   decisions quoted with their words and date. The full reason and evidence live in the log.
 4. **Open for the owner**: each question with my recommendation.
 5. **Running**: jobs, Kaggle kernels, slots held, watches: id, where, expected end, how to check
    (`loop.py status`, `eventlog.py state`).

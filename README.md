@@ -20,7 +20,7 @@ project, a shared laptop's RAM, paced commits, remote GPU quota) is an add-on th
 |---|---|---|
 | lose the thread between sessions and after compaction | the project's state lives in files, not the chat; a handoff brief is rewritten before a session ends and read first on resume | project files below, `handoff` |
 | redo work that already exists | before a goal, grep the log and the repo for it; finish what is there | `devloop` (goal start) |
-| drift from the long-term aim | ambitions with ids, each broken into chained tasks; confidence re-stated after each goal; an ambition with no live goal is flagged for hashing out | `devloop` (Goals), `taskgraph.py` |
+| drift from the long-term aim | ambitions with ids, each broken into chained tasks; confidence re-stated after each goal; an ambition with no live goal is flagged for hashing out; contrary results, dropped tasks or changed scope trigger a re-plan, logged in `decisions.md` | `devloop` (Goals), `taskgraph.py` |
 | repeat the same bug class | every new bug class or near-miss becomes a lint, applied before the next change and pruned once per gate | `devloop` steps 0 and 5, `memlint.py` |
 | let code tangle as it grows | a mandatory untangle pass over the code each change touched | `devloop` step 4 |
 | leave docs saying the old thing | a docs-update step finds stale text by grep, not memory | `devloop` step 6 |
@@ -34,8 +34,9 @@ project, a shared laptop's RAM, paced commits, remote GPU quota) is an add-on th
 | `tasks.json` | task ids, status, order (`deps`), what each task holds (`uses`), which ambition it serves, ambition confidence |
 | `ambitions.md` | the long-term aims, one heading per ambition id |
 | `goals.md` | the next 1-2 days of goals, one heading per task (`[task: <id>]`), with how we know each is done |
-| `context.md` | the log: what happened, when, what launched, what failed |
-| `handoff.md` | the current state for the next session: goal, decisions, open owner questions, running jobs, next action, what not to do |
+| `context.md` | the log: what happened, when, what launched, what failed; past about 400 lines, older entries move to `context-archive.md` |
+| `decisions.md` | one row per decision (who, why, evidence, what it supersedes), so a later session doesn't undo it by mistake |
+| `handoff.md` | the current state for the next session: goal, decisions (by id), open owner questions, running jobs, next action, what not to do |
 
 `python tools/taskgraph.py <tasks.json> plan` is the one view of what runs next; `goals <goals.md>` reports goal
 headings and tasks that have drifted apart, for the agent to reconcile.
@@ -47,7 +48,8 @@ headings and tasks that have drifted apart, for the agent to reconcile.
 2. **Claim the task** (`taskgraph.py ... claim <id> <agent>:<session>`). A claim is a lease (4 h by default) held by
    that session: renew a long task, end it with `done` or `release` before the session ends, or a resumed session
    (a new agent id) waits for it to expire.
-3. **Run the loop** below on each change.
+3. **Run the loop** below on each change. Keep every unblocked task moving: while a job, review or owner answer is
+   pending, work the next task (`taskgraph.py ... plan` lists the free ones), one change at a time.
 4. **Long jobs** get a `context.md` line at launch, failure and finish (and an event log line), so the next session
    can see how they ended.
 5. **End or compact.** Write the handoff brief and a `context.md` line.
@@ -82,20 +84,20 @@ reading callers and tests, not just the diff), recorded as "self-review only" an
 | shared machine | RAM slots and a heavy lock so parallel jobs don't overload one laptop or kill each other; detached launches | `jobs`, `slots.py`, `with_slot.sh` |
 | remote compute | quota-limited notebooks (manifests, dispatch order, polling) | `jobs` |
 | paced commits | a queue and scheduler that release commits at a human pace; agents never commit or push by hand | `commit-queue`, `gitguard.py` |
-| many tasks at once | breadth across tasks up to the compute limits, waves and shared-resource clashes | `devloop` (Goals), `taskgraph.py plan` |
 
 I run all of them (one main agent that alone commits, a second model reviewing every round, a third for first-pass
-triage, T3 Code running them side by side). The loop runs with one agent and none of them, but the split is not
-clean yet: `ALWAYS.md` (the always-on block the installer writes) names claims and slots for every install,
-`devloop` still carries the breadth rule and scheduler restarts, and `gate` calls `jobs` and `commit-queue`
-directly. With a module missing, skip the lines that name it.
+triage, T3 Code running them side by side). The loop runs with one agent and none of them. A module can carry
+always-on rules (`modules/<name>/ALWAYS.md`), added to the installed block only when it is installed, and the
+status block shows the commit timer only with `commit-queue`. The skills still name the modules in places
+(scheduler restarts, a gate's runs under `jobs`); with a module missing, drop only its mechanism and keep the step:
+a gate is still registered before its run and run once, through the repo's own commit route and a plain run.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `core/` | the skills every install gets: `devloop` (router), `review-round`, `gate`, `handoff`, `pr`, `explain`; devloop's untangle step uses a third-party `untangle-codebase` skill, not included (below) |
-| `modules/` | the add-on skills: `agent-threads`, `jobs`, `commit-queue` |
+| `core/` | the skills every install gets: `devloop` (router, with `untangle.md` and `docs-update.md` for steps 4 and 6), `review-round`, `gate`, `handoff`, `pr`, `explain`; devloop's untangle step uses a third-party `untangle-codebase` skill, not included (below) |
+| `modules/` | the add-on skills: `agent-threads`, `jobs`, `commit-queue`; a module's `ALWAYS.md` holds its always-on rules |
 | `tools/` | stdlib Python tools: `loop.py status`, `taskgraph.py`, `receipts.py`, `eventlog.py`, `memlint.py`, `codegraph.py`, `skillcheck.py`, `hooks.py`, `gitguard.py`, `install.py`, `stackconfig.py`, `slots.py`, `with_slot.sh`, `keep_awake.ps1`, `stalelock.py`, `container_done.py`; behaviour in `tools/README.md`, tests in `test_looptools.py` |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the Tools table that maps the verbs the skills name (pr-create, thread-send, job-wait, ...) to a harness's tools. The skills never hold these values |

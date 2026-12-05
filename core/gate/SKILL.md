@@ -24,7 +24,7 @@ the project's gate ids, the folder format to copy and any tool restrictions.
    both proposals and the rule used, and says "bar set by delegated review, not by the owner".
 5. **Registration** (`registration.md`): question, the change, bar, what was seen before registering, validity rules
    (INVALID, not FAIL), my prediction, run plan with cost, pins (SHA-256 of the committed LF bytes). Committed
-   (`commit-queue`) **before** the gated run starts.
+   (`commit-queue`, or the repo's own commit route) **before** the gated run starts.
 6. **Run** once (`jobs`). An INVALID run may be replaced once if the registration allows; a valid FAIL is never
    re-run. Never re-run to pass. Amendments are dated, with their reason, and committed before the run they affect.
 7. **Evaluate** with the pinned evaluator; controls first; the verdict comes from its `result.json`.
