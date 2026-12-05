@@ -20,5 +20,6 @@ done
 # keep Windows awake while this job runs (owner 1 Dec 2026); the helper exits within 30 s after this script
 powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$(cygpath -w "$HERE/keep_awake.ps1")" "$pid" >/dev/null 2>&1 &
 "$@" > "$log" 2>&1
-echo "rc=$?" >> "$log"
-python "$HERE/slots.py" release "$S"
+rc=$?
+echo "rc=$rc" >> "$log"
+python "$HERE/slots.py" release "$S" "$rc"

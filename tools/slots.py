@@ -1,6 +1,6 @@
 """Job slots with a RAM budget (behaviour: README.md).
 
-CLI: python slots.py status | acquire <job> <light|medium|heavy> <ram_gb> <expected_min> [pid] | release <id>
+CLI: python slots.py status | acquire <job> <light|medium|heavy> <ram_gb> <expected_min> [pid] | release <id> [rc]
 """
 import ctypes
 import json
@@ -166,7 +166,7 @@ def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb):
         return sid, "ok"
 
 
-def release(sid, root=ROOT):
+def release(sid, root=ROOT, rc=None):
     with _Mutex(root):
         f = root / "slots" / f"{sid}.json"
         try:
@@ -176,7 +176,8 @@ def release(sid, root=ROOT):
         f.unlink()
         if h["cls"] == "heavy":
             _drop_heavy_dir(root, sid)
-    _record_timing(h, datetime.now())
+    if rc in (None, "0"):    # a crashed or cancelled run would read as a fast one
+        _record_timing(h, datetime.now())
     return True
 
 
@@ -200,7 +201,7 @@ def main(argv):
         print(sid or f"refused: {why}")
         sys.exit(0 if sid else 1)
     elif cmd == "release":
-        sys.exit(0 if release(argv[1]) else 1)
+        sys.exit(0 if release(argv[1], rc=argv[2] if len(argv) > 2 else None) else 1)
     else:
         raise SystemExit(__doc__)
 
