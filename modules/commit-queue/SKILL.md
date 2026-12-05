@@ -8,8 +8,8 @@ description: Paced commits through a queue - queue.py snapshots, the file limit,
 For owners who want commits to land at a human pace from a scheduler instead of in bursts. LOCAL lists the queued
 repos, their queue folders and whether pushing is paused.
 
-**Never `git commit` or `git push` by hand** in a queued repo; never push, add a remote or create a repo by hand.
-`<tools>/hooks.py` denies these in every shell tool.
+No hand commit or push in a queued repo, and never push, add a remote or create a repo by hand (`hooks.py` and
+`gitguard.py` refuse them).
 
 ## Commit
 
