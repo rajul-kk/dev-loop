@@ -96,6 +96,29 @@ def lint_entries(shared=SHARED, files=None):
     return out
 
 
+def lints_for(paths, top=15, shared=SHARED):
+    """[(score, id, title, shared words)] ranking lints by the rare words they share with the files (TF-IDF-lite)."""
+    import math
+
+    def words(s):
+        return {w for w in re.findall(r"[a-z_][a-z0-9_.-]{3,}", s.lower()) if w not in STOP}
+    files = [Path(p) for p in paths if Path(p).is_file()]
+    have = set().union(*(words(f.read_text(encoding="utf-8", errors="replace") + " " + f.name) for f in files))
+    entries = lint_entries(shared)
+    terms = {e[0]: words(e[1] + " " + e[4]) for e in entries}
+    df = {}
+    for ts in terms.values():
+        for w in ts:
+            df[w] = df.get(w, 0) + 1
+    out = []
+    for i, title, _, _, body in entries:
+        hits = terms[i] & have
+        named = any(f.name.lower() in body.lower() for f in files)
+        score = sum(math.log(len(entries) / df[w]) for w in hits) / math.sqrt(len(terms[i]) or 1) + 10 * named
+        out.append((round(score, 2), i, title, sorted(hits, key=lambda w: df[w])[:5]))
+    return sorted(out, key=lambda x: -x[0])[:top]
+
+
 def next_id(letter, shared=SHARED):
     return f"{letter}{max((int(e[0][1:]) for e in lint_entries(shared, id_files(shared)) if e[0][0] == letter), default=0) + 1}"
 
@@ -185,6 +208,10 @@ def lint():
 
 def main():
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+    if cmd == "lints" and args[:1] == ["--for"]:
+        for score, i, title, hits in lints_for(args[1:]):
+            print(f"{i} ({score}) {title}  [{', '.join(hits)}]")
+        return
     if cmd == "lints":
         print(lint_table())
         return

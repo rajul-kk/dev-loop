@@ -13,6 +13,7 @@ DEFAULTS = {
     "push_schedule": str(HOME / ".push_schedule"),            # push scheduler (branches.json)
     "lint_logs": [],                                          # files memlint prune counts lint citations in
     "events_log": str(HOME / ".devstack" / "events.jsonl"),
+    "learn_log": str(HOME / ".devstack" / "learning.jsonl"),    # incidents, lint decisions, hits, job timing (never rotated)
     "slots_dir": str(HOME / ".devstack" / "locks"),
     "tasks": "",                                              # default tasks.json for `loop.py status`
     "disks": [HOME.anchor or "/"],
