@@ -638,6 +638,15 @@ def test_stop_sends_a_task_session_back_until_it_gives_a_reason_or_hits_the_cap(
     assert eventlog.state(eventlog.LOG)["stop-guard"]["event"] == "stopped"
     assert hooks.stop(ev)["decision"] == "block"                                   # nudge 2 of 2
     assert hooks.stop(ev) is None                                                  # cap reached
+    taskgraph.claim(graph, "b", "opus:abcd1234")                                   # progress resets the cap
+    assert "1 of 2" in hooks.stop(ev)["reason"]
+
+
+def test_an_expired_claim_still_marks_the_session_as_working_the_graph(graph):
+    t0 = datetime.now().astimezone()
+    taskgraph.claim(graph, "b", "opus:eeee0000", 1, at=t0 - timedelta(hours=2))
+    out = hooks.stop({"session_id": "eeee0000-1", "cwd": str(graph.parent)})
+    assert out["decision"] == "block" and "you hold" not in out["reason"] and "free agent tasks: b." in out["reason"]
 
 
 def test_stop_follows_a_session_after_it_ends_its_task_and_lets_it_go_when_nothing_is_left(graph):
@@ -658,10 +667,23 @@ def test_pre_compact_writes_a_snapshot_and_steers_the_summary(graph, tmp_path):
         {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}}]), encoding="utf-8")
     out = hooks.pre_compact({"session_id": "abcd1234-0000", "cwd": str(graph.parent), "transcript_path": str(tr),
                              "trigger": "auto"})
-    snap = (graph.parent / "handoff-auto.md").read_text(encoding="utf-8")
+    snap = (graph.parent / "handoff-auto-abcd1234.md").read_text(encoding="utf-8")
     assert "held by this session: a" in snap and "> Running g12 dry run" in snap and "handoff.md: missing" in snap
-    assert isinstance(out, str) and "holds (a)" in out and "handoff-auto.md" in out
+    assert isinstance(out, str) and "holds (a)" in out and "handoff-auto-abcd1234.md" in out
     assert hooks.pre_compact({"session_id": "ffff0000-1", "cwd": str(graph.parent)}) is None
+    assert not (graph.parent / "handoff-auto-ffff0000.md").exists()
+
+
+def test_session_points_only_a_graph_session_at_its_snapshot_after_compaction(graph, monkeypatch):
+    import loop
+    import memlint
+    monkeypatch.setattr(loop, "main", lambda argv: print("status"))
+    monkeypatch.setattr(memlint, "lint_entries", lambda: [])
+    ev = {"source": "compact", "cwd": str(graph.parent)}
+    text = hooks.session({**ev, "session_id": "abcd1234-0"})["hookSpecificOutput"]["additionalContext"]
+    assert "handoff-auto-abcd1234.md" in text
+    other = hooks.session({**ev, "session_id": "ffff0000-1"})["hookSpecificOutput"]["additionalContext"]
+    assert "Just compacted" not in other
 
 
 def test_comment_check_flags_long_docstrings_narration_and_density():

@@ -159,10 +159,11 @@ def session(event):
     text = ("loop.py status at session start:\n" + buf.getvalue() +
             "\nArchitecture lints (read the full text in architecture-lints.md before designing a gate, task or dry "
             "run, and list the ones that apply in the design):\n" + "\n".join(arch))
-    path = project_tasks(event.get("cwd"))
-    if event.get("source") == "compact" and path:
-        text += (f"\n\nJust compacted: read {path.parent / 'handoff.md'} ({age(path.parent / 'handoff.md')}) and the "
-                 f"snapshot {path.parent / 'handoff-auto.md'} before acting, then rewrite handoff.md if it is stale.")
+    path, sid8 = project_tasks(event.get("cwd")), str(event.get("session_id", ""))[:8]
+    import taskgraph
+    if event.get("source") == "compact" and path and work_left(taskgraph.load(path), sid8) is not None:
+        text += (f"\n\nJust compacted: read {path.parent / 'handoff.md'} ({age(path.parent / 'handoff.md')}) and "
+                 f"your snapshot {snapshot_path(path, sid8)} before acting, then rewrite handoff.md if it is stale.")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
@@ -175,17 +176,25 @@ def project_tasks(cwd):
 
 
 def work_left(tasks, sid8):
-    """(tasks this session holds, free agent tasks), or None when this session never claimed a task in the graph."""
+    """(tasks this session holds, free agent tasks, progress mark), or None when this session never claimed a task."""
     import taskgraph
 
     def mine(agent):
         return bool(sid8) and str(agent or "").endswith(":" + sid8)
-    held = [t for t, v in tasks.items() if (s := taskgraph.claim_state(v)) and s[0] == "live" and mine(s[1])]
-    if not held and not any(mine(v.get("ended_by")) for v in tasks.values()):
+    claims = {t: s for t, v in tasks.items() if (s := taskgraph.claim_state(v)) and mine(s[1])}
+    ended = [t for t, v in tasks.items() if mine(v.get("ended_by"))]
+    if not claims and not ended:
         return None
-    free = [t for t in taskgraph.ready(tasks)
-            if not taskgraph.claim_state(tasks[t]) and tasks[t].get("owner", "agent") == "agent"]
-    return held, free
+    held = [t for t, s in claims.items() if s[0] == "live"]
+    expired = [t for t, v in tasks.items() if v.get("status") == "running"
+               and (s := taskgraph.claim_state(v)) and s[0] == "expired"]
+    free = [t for t in taskgraph.ready(tasks) + expired
+            if (not taskgraph.claim_state(tasks[t]) or t in expired) and tasks[t].get("owner", "agent") == "agent"]
+    return held, free, f"{sorted(claims)}|{sorted(ended)}"
+
+
+def snapshot_path(tasks_path, sid8):
+    return tasks_path.parent / f"handoff-auto-{sid8}.md"
 
 
 def age(path):
@@ -204,26 +213,31 @@ def stop(event, path=None):
     if not cap or not path:
         return None
     left = work_left(taskgraph.load(path), sid8)
-    if not left or not any(left):
+    if not left or not (left[0] or left[1]):
         return None
     if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
         eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
         return None
-    counts = json.loads(NUDGES.read_text(encoding="utf-8")) if NUDGES.exists() else {}
-    n = counts.get(sid8, 0)
-    if n >= cap:
-        return None
-    counts = {k: counts[k] for k in list(counts)[-200:] if k != sid8} | {sid8: n + 1}
+    held, free, mark = left
     NUDGES.parent.mkdir(parents=True, exist_ok=True)
-    NUDGES.write_text(json.dumps(counts), encoding="utf-8")
-    held, free = left
+    with taskgraph.locked(NUDGES):
+        counts = json.loads(NUDGES.read_text(encoding="utf-8")) if NUDGES.exists() else {}
+        last = counts.get(sid8, {})
+        n = last.get("n", 0) if last.get("mark") == mark else 0     # progress since the last nudge resets the cap
+        if n >= cap:
+            return None
+        counts = {k: counts[k] for k in list(counts)[-200:] if k != sid8} | {sid8: {"n": n + 1, "mark": mark}}
+        tmp = NUDGES.with_suffix(".tmp")
+        tmp.write_text(json.dumps(counts), encoding="utf-8")
+        tmp.replace(NUDGES)
     eventlog.emit("stop-guard", "nudge", session=sid8, held=held, free=free[:5])
     return {"decision": "block", "reason": (
-        f"devloop stop guard ({n + 1} of {cap}): " + (f"you hold {', '.join(held)}; " if held else "") +
-        (f"free agent tasks: {', '.join(free[:5])}. " if free else "") +
+        f"devloop stop guard ({n + 1} of {cap} without progress): " +
+        (f"you hold {', '.join(held)}; " if held else "") + (f"free agent tasks: {', '.join(free[:5])}. " if free else "") +
         f"Carry on: finish the held task or claim the next free one (`taskgraph.py {path.as_posix()} plan`). "
-        "Stop only when the owner says so, for an owner question, every free task waiting on a job, review or another agent, a budget or "
-        "round limit, or the same task failing twice: then end your message with a line `Stopping: <reason>`.")}
+        "Stop only when the owner says so, for an owner question, every free task waiting on a job, review or another "
+        "agent, a budget or round limit, or the same task failing twice: then end your message with a line "
+        "`Stopping: <reason>`.")}
 
 
 def last_texts(transcript, n=3, size=600):
@@ -251,15 +265,15 @@ def last_texts(transcript, n=3, size=600):
 
 
 def pre_compact(event, path=None):
-    """Writes handoff-auto.md (hard state, last messages) and returns text Claude Code adds to the summary prompt."""
+    """Writes this session's handoff-auto-<sid8>.md and returns text Claude Code adds to the summary prompt."""
     import taskgraph
     sid8 = str(event.get("session_id", ""))[:8]
     path = path or project_tasks(event.get("cwd"))
     left = work_left(taskgraph.load(path), sid8) if path else None
     if left is None:
         return None
-    held, free = left
-    handoff, snap = path.parent / "handoff.md", path.parent / "handoff-auto.md"
+    held, free, _ = left
+    handoff, snap = path.parent / "handoff.md", snapshot_path(path, sid8)
     snap.write_text("\n".join([
         f"# Snapshot before compaction ({datetime.now().isoformat(timespec='minutes')}, {event.get('trigger', '?')}, "
         f"session {sid8})", "", "Written by hooks.py, not the agent; handoff.md is the brief.", "",
