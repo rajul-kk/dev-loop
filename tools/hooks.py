@@ -1,7 +1,9 @@
-"""Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check (behaviour: README.md)."""
+"""Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check | stop | pre-compact
+(behaviour: README.md)."""
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from stackconfig import CFG
@@ -11,6 +13,8 @@ sys.path.insert(0, str(HERE))
 from gitguard import norm, plans  # noqa: E402
 SCHED = Path(CFG["commit_schedule"])
 MEMORY_DIRS = (Path(CFG["memory_dir"]).name, r"\memory" + "\\", "/memory/")
+NUDGES = Path(CFG["events_log"]).parent / "stop-nudges.json"
+STOP_REASON = re.compile(r"^\W*Stopping:\s*(\S.*)", re.MULTILINE | re.IGNORECASE)
 
 # the tool must be the command word: `cat > patch.py <<EOF` copies text verbatim and is fine
 HEREDOC = re.compile(r"(?:^|[\s;&|(])(python3?|py|sed|perl|node)(?:\.exe)?\s[^\n]*<<-?\s*(['\"]?)(\w+)\2", re.MULTILINE)
@@ -91,7 +95,7 @@ def memory_check(event):
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
 
 
-def session(_event):
+def session(event):
     import io
     from contextlib import redirect_stdout
 
@@ -104,10 +108,121 @@ def session(_event):
     text = ("loop.py status at session start:\n" + buf.getvalue() +
             "\nArchitecture lints (read the full text in architecture-lints.md before designing a gate, task or dry "
             "run, and list the ones that apply in the design):\n" + "\n".join(arch))
+    path = project_tasks(event.get("cwd"))
+    if event.get("source") == "compact" and path:
+        text += (f"\n\nJust compacted: read {path.parent / 'handoff.md'} ({age(path.parent / 'handoff.md')}) and the "
+                 f"snapshot {path.parent / 'handoff-auto.md'} before acting, then rewrite handoff.md if it is stale.")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
-HOOKS = {"session": session, "bash-guard": bash_guard, "memory-check": memory_check}
+def project_tasks(cwd):
+    """The tasks.json of the project `cwd` is in (nearest one walking up), else the config's default."""
+    for d in [Path(cwd), *Path(cwd).parents] if cwd else []:
+        if (d / "tasks.json").is_file():
+            return d / "tasks.json"
+    return Path(CFG["tasks"]) if CFG["tasks"] and Path(CFG["tasks"]).is_file() else None
+
+
+def work_left(tasks, sid8):
+    """(tasks this session holds, free agent tasks), or None when this session never claimed a task in the graph."""
+    import taskgraph
+
+    def mine(agent):
+        return bool(sid8) and str(agent or "").endswith(":" + sid8)
+    held = [t for t, v in tasks.items() if (s := taskgraph.claim_state(v)) and s[0] == "live" and mine(s[1])]
+    if not held and not any(mine(v.get("ended_by")) for v in tasks.values()):
+        return None
+    free = [t for t in taskgraph.ready(tasks)
+            if not taskgraph.claim_state(tasks[t]) and tasks[t].get("owner", "agent") == "agent"]
+    return held, free
+
+
+def age(path):
+    if not path.exists():
+        return "missing"
+    mins = int((datetime.now().timestamp() - path.stat().st_mtime) // 60)
+    return f"written {mins} min ago"
+
+
+def stop(event, path=None):
+    """Sends a session that worked the task graph back to work while it holds a task or agent tasks are free."""
+    import eventlog
+    import taskgraph
+    sid8, cap = str(event.get("session_id", ""))[:8], CFG["stop_nudges"]
+    path = path or project_tasks(event.get("cwd"))
+    if not cap or not path:
+        return None
+    left = work_left(taskgraph.load(path), sid8)
+    if not left or not any(left):
+        return None
+    if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
+        eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
+        return None
+    counts = json.loads(NUDGES.read_text(encoding="utf-8")) if NUDGES.exists() else {}
+    n = counts.get(sid8, 0)
+    if n >= cap:
+        return None
+    counts = {k: counts[k] for k in list(counts)[-200:] if k != sid8} | {sid8: n + 1}
+    NUDGES.parent.mkdir(parents=True, exist_ok=True)
+    NUDGES.write_text(json.dumps(counts), encoding="utf-8")
+    held, free = left
+    eventlog.emit("stop-guard", "nudge", session=sid8, held=held, free=free[:5])
+    return {"decision": "block", "reason": (
+        f"devloop stop guard ({n + 1} of {cap}): " + (f"you hold {', '.join(held)}; " if held else "") +
+        (f"free agent tasks: {', '.join(free[:5])}. " if free else "") +
+        f"Carry on: finish the held task or claim the next free one (`taskgraph.py {path.as_posix()} plan`). "
+        "Stop only when the owner says so, for an owner question, every free task waiting on a job, review or another agent, a budget or "
+        "round limit, or the same task failing twice: then end your message with a line `Stopping: <reason>`.")}
+
+
+def last_texts(transcript, n=3, size=600):
+    """The last `n` assistant text blocks of a transcript (JSON lines), oldest first, each cut to `size` chars."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 2_000_000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except (OSError, TypeError):
+        return []
+    out = []
+    for ln in reversed(lines):
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        content = e.get("message", {}).get("content") if e.get("type") == "assistant" else None
+        for c in reversed(content if isinstance(content, list) else []):
+            if isinstance(c, dict) and c.get("type") == "text" and c.get("text", "").strip():
+                out.append(c["text"].strip()[:size])
+        if len(out) >= n:
+            break
+    return out[:n][::-1]
+
+
+def pre_compact(event, path=None):
+    """Writes handoff-auto.md (hard state, last messages) and returns text Claude Code adds to the summary prompt."""
+    import taskgraph
+    sid8 = str(event.get("session_id", ""))[:8]
+    path = path or project_tasks(event.get("cwd"))
+    left = work_left(taskgraph.load(path), sid8) if path else None
+    if left is None:
+        return None
+    held, free = left
+    handoff, snap = path.parent / "handoff.md", path.parent / "handoff-auto.md"
+    snap.write_text("\n".join([
+        f"# Snapshot before compaction ({datetime.now().isoformat(timespec='minutes')}, {event.get('trigger', '?')}, "
+        f"session {sid8})", "", "Written by hooks.py, not the agent; handoff.md is the brief.", "",
+        f"- held by this session: {', '.join(held) or 'none'}", f"- free agent tasks: {', '.join(free) or 'none'}",
+        f"- handoff.md: {age(handoff)}", "", "## Last assistant messages", "",
+        *[f"> {t}".replace("\n", "\n> ") + "\n" for t in last_texts(event.get("transcript_path"))]]), encoding="utf-8")
+    return (f"Keep in the summary: the tasks this session holds ({', '.join(held) or 'none'}), the next action for "
+            f"each, running jobs with their logs, open owner questions and decisions made. Tell the resumed agent to "
+            f"read {handoff} ({age(handoff)}) and {snap} first, rewrite handoff.md if stale, and keep working the "
+            f"task graph with devloop.")
+
+
+HOOKS = {"session": session, "bash-guard": bash_guard, "memory-check": memory_check, "stop": stop,
+         "pre-compact": pre_compact}
 
 
 def main(name):
@@ -118,7 +233,7 @@ def main(name):
         print(f"hooks.py {name}: {type(exc).__name__}: {exc}", file=sys.stderr)
         return
     if out:
-        print(json.dumps(out))
+        print(out if isinstance(out, str) else json.dumps(out))  # PreCompact takes plain text
 
 
 if __name__ == "__main__":

@@ -179,6 +179,8 @@ def finish(path, tid, status, agent=None, at=None):
             raise SystemExit(f"{tid} is claimed by {st[1]} until {st[2]}; only they (or the owner, by editing) end it")
         tasks[tid]["status"] = status
         tasks[tid].pop("claim", None)
+        if agent:
+            tasks[tid]["ended_by"] = agent      # the stop hook knows which session worked this graph
         save(path, tasks)
 
 

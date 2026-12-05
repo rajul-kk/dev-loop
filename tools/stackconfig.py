@@ -20,6 +20,7 @@ DEFAULTS = {
     "tools_dir": str(Path(__file__).resolve().parent),           # path the hooks call (a stable link is fine)
     "agent_env_markers": ["CLAUDECODE", "CLAUDE_CODE_", "T3CODE_", "CODEX_", "GEMINI_CLI", "ANTIGRAVITY",
                           "CURSOR_AGENT", "DEVSTACK_AGENT"],   # env names (prefixes) that mark an agent shell
+    "stop_nudges": 8,                                         # times per session the Stop hook sends it back to work (0: off)
     "block_hand_pushes": False,                               # deny every hand `git push`/new remote, any repo
     "guard_skip": [],                                         # queued repos that get no git hooks
     "instruction_files": [],                                  # global instruction files that get the ALWAYS.md block
