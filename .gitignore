@@ -8,3 +8,5 @@ __pycache__/
 *.lock
 # third-party skill, installed separately (see README)
 core/untangle-codebase/
+# job logs written by with_slot.sh runs
+tools/gates/

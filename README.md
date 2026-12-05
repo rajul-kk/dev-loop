@@ -1,27 +1,56 @@
-# dev-loop: my personal stack for agent-driven code and research
+# dev-loop: one agent, one long and complex project
 
-These are the skills, tools and rules I run every day on my own research and code repos, with several coding agents
-working at once on one laptop. It is my working setup rather than a general framework: the steps, lints and limits in
-it come from things that went wrong in my projects (a test that passed on nothing, a job that filled the disk, a
-claim in a write-up that the data did not show), and each rule says where it came from.
+`devloop` is a skill, and the loop it runs, for a single coding agent that carries one complex project for weeks
+or months: across many sessions, many context compactions and many half-finished jobs, without losing the thread,
+redoing work, letting the docs drift from the code, or claiming results the data does not show.
 
-It works with any agent that can run git and read a Markdown file. I use Claude Code as the main agent and only
-committer, a second model as an independent reviewer, a third for first-pass triage, and T3 Code to run them side by
-side. My own paths, repos and rules stay in two untracked files (`LOCAL.md`, `~/.devstack.json`), so you can fork the
-repo and swap in yours.
+It is my own working setup rather than a general framework. The steps, lints and limits come from things that went
+wrong in my research and code repos (a test that passed on nothing, a job that filled the disk, a write-up number
+nobody could trace), and each rule says where it came from. It works with any agent that can run git and read a
+Markdown file. My paths, repos and rules stay in two untracked files (`LOCAL.md`, `~/.devstack.json`), so you can
+fork the repo and swap in yours.
 
-## What a working day looks like
+The core assumes one agent. Everything for more than one (a second reviewer model, other agents on the same
+project, a shared laptop's RAM, paced commits, remote GPU quota) is an add-on that layers on top; see
+[Add-ons](#add-ons).
 
-1. A session starts and prints the status block (`loop.py status`): open tasks and who has claimed them, running
-   jobs, free RAM and disk, the commit timer, and any skill or memory drift.
-2. The agent reads the project's `goals.md`, claims the top task, and runs the loop below on it.
-3. Heavy jobs (containers, long runs, remote notebooks) take a RAM slot first and are logged, so two agents never
-   overload the machine or kill each other's jobs.
-4. Experiments with a pass/fail result go through a registered gate: the bar and the evaluator are fixed and
-   committed before the run, and the run is scored once.
-5. Commits go into a queue that a scheduler releases at a steady pace; agents never commit or push by hand in those
-   repos.
-6. When a session ends or its context fills up, it writes a handoff brief so the next one can continue cold.
+## What a long project needs, and where it lives
+
+| Over months, an agent tends to... | What the loop does about it | Where |
+|---|---|---|
+| lose the thread between sessions and after compaction | the project's state lives in files, not the chat; a handoff brief is rewritten before a session ends and read first on resume | project files below, `handoff` |
+| redo work that already exists | before a goal, grep the log and the repo for it; finish what is there | `devloop` (goal start) |
+| drift from the long-term aim | ambitions with ids, each broken into chained tasks; confidence re-stated after each goal; an ambition with no live goal is flagged for hashing out | `devloop` (Goals), `taskgraph.py` |
+| repeat the same bug class | every new bug class or near-miss becomes a lint, applied before the next change and pruned once per gate | `devloop` steps 0 and 5, `memlint.py` |
+| let code tangle as it grows | a mandatory untangle pass over the code each change touched | `devloop` step 4 |
+| leave docs saying the old thing | a docs-update step finds stale text by grep, not memory | `devloop` step 6 |
+| overstate results | experiments go through registered gates (bar fixed before the run, scored once); every number in a write-up cites its output | `gate`, `review-round` (claim check) |
+| skip steps late in a long session | receipts record each review and untangle step, and the last review is tied to the exact content being committed; git and harness hooks enforce the hard rules | `receipts.py`, `hooks.py`, `gitguard.py` |
+
+## Project state: one source per fact
+
+| File (in the project, untracked) | Owns |
+|---|---|
+| `tasks.json` | task ids, status, order (`deps`), what each task holds (`uses`), which ambition it serves, ambition confidence |
+| `ambitions.md` | the long-term aims, one heading per ambition id |
+| `goals.md` | the next 1-2 days of goals, one heading per task (`[task: <id>]`), with how we know each is done |
+| `context.md` | the log: what happened, when, what launched, what failed |
+| `handoff.md` | the current state for the next session: goal, decisions, open owner questions, running jobs, next action, what not to do |
+
+`python tools/taskgraph.py <tasks.json> plan` is the one view of what runs next; `goals <goals.md>` reports goal
+headings and tasks that have drifted apart, for the agent to reconcile.
+
+## A session
+
+1. **Start or resume.** The status block prints (`loop.py status`). Read `handoff.md` if there is one, check its
+   running jobs and next action against reality, then read `goals.md`, the `context.md` tail and `tasks.json`.
+2. **Claim the task** (`taskgraph.py ... claim <id> <agent>:<session>`). A claim is a lease (4 h by default) held by
+   that session: renew a long task, end it with `done` or `release` before the session ends, or a resumed session
+   (a new agent id) waits for it to expire.
+3. **Run the loop** below on each change.
+4. **Long jobs** get a `context.md` line at launch, failure and finish (and an event log line), so the next session
+   can see how they ended.
+5. **End or compact.** Write the handoff brief and a `context.md` line.
 
 ## The loop
 
@@ -29,25 +58,45 @@ repo and swap in yours.
 |---|---|---|---|
 | 0-1 | list the lints that apply, plan | `devloop` | "Lints applied: ..." in the notes |
 | 2 | write under the ponytail rules; a bug fix starts with a failing repro | `devloop` | the smallest change, with tests |
-| 3 | own review, lean review, a review by another model, triage ledger | `review-round`, `agent-threads` | findings with severity and outcome |
+| 3 | review round: own review, lean review, a second review, triage ledger | `review-round` | findings with severity and outcome |
 | 4 | untangle the code the change touched | `untangle-codebase` (caldoai/skills) | fewer hidden and needless links |
 | 5 | add or widen lints, prune once per gate | `devloop` | a lint list that learns and stays short |
 | 6 | update every doc the change made stale (code docs, READMEs, ledgers, plans) | `devloop` | docs that match the code and results |
-| 7-9 | last review (claim check covers the doc edits), tests, receipts | `review-round` | proof each step ran |
-| 10 | commit through a queue | `commit-queue` | paced commits, no hand pushes |
-| - | gates, jobs, PRs, handoffs | `gate`, `jobs`, `pr`, `handoff` | registered results, safe heavy jobs, briefs |
+| 7-9 | last review (claim check covers the doc edits), tests, receipts | `review-round` | a record of each step |
+| 10 | commit, then a `context.md` line | the repo's own way, or `commit-queue` | small, described commits |
+| - | gates, PRs, handoffs | `gate`, `pr`, `handoff` | registered results, briefs |
 
 No step is skipped or shortened, and every report says which steps ran, which lints were added and what is left for
-me to decide. The agents act on their own recommendation and ask me only for owner decisions: pass bars, licences,
+me to decide. The agent acts on its own recommendation and asks only for owner decisions: pass bars, licences,
 outward-facing actions, paid or quota compute, deleting my files.
+
+**Review with one model.** The review round wants a second opinion from a model that did not write the work. With
+no second model configured, it falls back to a separate self-review pass (fresh context where the harness allows,
+reading callers and tests, not just the diff), recorded as "self-review only" and never called independent.
+
+## Add-ons
+
+| Add-on | For | Skill or tool |
+|---|---|---|
+| other agents | a second reviewer model, a triage agent, delegated work, claims so two agents never take the same task | `agent-threads`, `taskgraph.py` claims |
+| shared machine | RAM slots and a heavy lock so parallel jobs don't overload one laptop or kill each other; detached launches | `jobs`, `slots.py`, `with_slot.sh` |
+| remote compute | quota-limited notebooks (manifests, dispatch order, polling) | `jobs` |
+| paced commits | a queue and scheduler that release commits at a human pace; agents never commit or push by hand | `commit-queue`, `gitguard.py` |
+| many tasks at once | breadth across tasks up to the compute limits, waves and shared-resource clashes | `devloop` (Goals), `taskgraph.py plan` |
+
+I run all of them (one main agent that alone commits, a second model reviewing every round, a third for first-pass
+triage, T3 Code running them side by side). The loop runs with one agent and none of them, but the split is not
+clean yet: `ALWAYS.md` (the always-on block the installer writes) names claims and slots for every install,
+`devloop` still carries the breadth rule and scheduler restarts, and `gate` calls `jobs` and `commit-queue`
+directly. With a module missing, skip the lines that name it.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `core/` | the skills every install gets: `devloop` (router), `review-round`, `gate`, `handoff`, `pr`, `explain`; devloop's untangle step uses a third-party `untangle-codebase` skill, not included (below) |
-| `modules/` | optional skills: `commit-queue` (paced commits from a scheduler), `jobs` (RAM slots, detached runs, remote quota), `agent-threads` (other agents via threads) |
-| `tools/` | stdlib Python tools: `loop.py status`, `hooks.py`, `gitguard.py`, `memlint.py`, `skillcheck.py`, `slots.py`, `eventlog.py`, `receipts.py`, `taskgraph.py`, `codegraph.py`, `install.py`, `stackconfig.py`, `stalelock.py`, `container_done.py`, `with_slot.sh`; tests in `test_looptools.py` |
+| `modules/` | the add-on skills: `agent-threads`, `jobs`, `commit-queue` |
+| `tools/` | stdlib Python tools: `loop.py status`, `taskgraph.py`, `receipts.py`, `eventlog.py`, `memlint.py`, `codegraph.py`, `skillcheck.py`, `hooks.py`, `gitguard.py`, `install.py`, `stackconfig.py`, `slots.py`, `with_slot.sh`, `keep_awake.ps1`, `stalelock.py`, `container_done.py`; behaviour in `tools/README.md`, tests in `test_looptools.py` |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the Tools table that maps the verbs the skills name (pr-create, thread-send, job-wait, ...) to a harness's tools. The skills never hold these values |
 
