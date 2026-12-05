@@ -7,7 +7,7 @@ description: One dev-loop review round - my own /code-review (plus a lean review
 
 LOCAL names the second reviewer and the triage agent; `agent-threads` says how to reach them.
 
-## 1. Reviews (every round: at least one of mine + one by a model that did not write the work)
+## 1. Reviews (every round: at least one of mine + one by a model that did not write the work, or the solo pass)
 
 - **Mine:** `/code-review medium <paths> --max-findings 5`, args asking only for findings that would make a run,
   verdict or written claim wrong; list already-decided skips in the args. A diff review misses new untracked files:
@@ -15,6 +15,11 @@ LOCAL names the second reviewer and the triage agent; `agent-threads` says how t
   gets a lean review (`/ponytail-review <paths>`, devloop's Ponytail section); its findings are triaged like any others.
 - **Second model:** a fresh review with a full brief (`agent-threads`), each round, including re-checks and claim
   checks. Fresh context for new files and designs.
+- **No second model** (LOCAL names no second reviewer): a separate self-review pass after a break from writing
+  (fresh context where the harness allows: a subagent or new session given only the diff and the brief), reading
+  callers and tests, not just the diff. Record it as "self-review only" in the ledger and report; never call it an
+  independent review. Bars and other owner decisions still wait for the owner. Wherever this skill or `devloop`
+  says "second model" (modes, re-checks, step 7), the solo pass stands in.
 - **First-pass triage** (if LOCAL names a triage agent): it labels the combined findings; I confirm or change each.
 - The same pass checks the quality bars (below) and the lints: `memlint.py lints`, the code-lint topic files for
   the topics the change touches, and the architecture lints. Each bar and each lint hit is a table row.

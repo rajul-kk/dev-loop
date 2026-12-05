@@ -22,7 +22,9 @@ before reporting done check the work against it and say which applied.
 
 1. Read the status block. After a reboot, restart the schedulers and relaunch dead jobs (`commit-queue`, `jobs`);
    log it in `context.md`.
-2. Read the project's `goals.md`, `ambitions.md`, the `context.md` tail and `tasks.json`
+2. Resuming: read `handoff.md` first if it exists (`handoff`), then check its running jobs, files and next action
+   against reality before acting on it; the records below win where they disagree.
+   Read the project's `goals.md`, `ambitions.md`, the `context.md` tail and `tasks.json`
    (`python <tools>/taskgraph.py <tasks.json> next|blocked|done <id>|check`), plus the project files LOCAL names.
 3. Before a todo goal, grep `context.md`, the repo and the commit queue for its number and keywords; finish what
    exists instead of redoing it.
@@ -30,7 +32,7 @@ before reporting done check the work against it and say which applied.
    [hours]`, where agent-id is `<agent>:<first 8 chars of the session or thread id>` (two sessions of the same model
    are different agents). A refused claim means another agent holds it: pick another task, or review it read-only.
    Renew a long task (`renew`), and end the claim with `done <id> <agent-id>`, `drop` or `release`. Reviews never
-   claim. Delegated work is claimed for the agent doing it (e.g. `sol:<thread>`), by the agent that delegates.
+   claim. Delegated work is claimed for the agent doing it (e.g. `reviewer:<thread>`), by the agent that delegates.
    A goal with no task yet gets one in `tasks.json` first.
 5. Re-read this skill at each goal start, after compaction, and before reporting a goal done.
 
@@ -77,7 +79,7 @@ before reporting done check the work against it and say which applied.
 | 0 | List the lints that apply (`python <tools>/memlint.py lints`, the matching code-lint topic files, the architecture lints) and apply them before writing; record "Lints applied: ..." | `devloop` |
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
 | 2 | Write the code, with tests, under the **ponytail** rules (the smallest complete change: reuse, stdlib, then the least new code; finish every caller, test and fixture it touches). **Comments minimal**: a one-line docstring (plus a usage line for scripts) and a comment only where the code can't say why (a unit, a shape, a non-obvious constraint); no history, version notes, gate or review narration (those go in the commit, draft or README). **A bug fix starts with a failing reproduction** (a test or command that fails for the reported reason), seen failing before the fix and passing after; no repro possible: say why | `devloop` |
-| 3 | Review round: my review, a second-model review, first-pass triage, ledger | `review-round` (other agents: `agent-threads`) |
+| 3 | Review round: my review, a second-model review (or the solo pass), first-pass triage, ledger | `review-round` (other agents: `agent-threads`) |
 | 4 | Fix and untangle (mandatory; one pass per gate over the code it touched) | `untangle-codebase` |
 | 5 | Add lints (may be none): each new bug class or near-miss into its code-lint topic file or the architecture lints, with origin and `Predicted: ...; observed: ...`, under the id `memlint.py next L\|A` prints; widen an existing lint before adding one. Once per gate, `memlint.py prune`: merge near-duplicates, `retire <id> "<why>"` what no longer applies, add "Enforced by" where a tool or hook really checks it; an uncited lint is a candidate, not a verdict | `devloop` |
 | 6 | Docs update: every document the change makes stale is fixed in the same change (section below); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
