@@ -650,6 +650,59 @@ def test_stop_sends_a_task_session_back_until_it_gives_a_reason_or_hits_the_cap(
     assert hooks.stop(ev)["decision"] == "block"
 
 
+def test_stop_lets_a_session_wait_on_a_background_task_and_says_how(graph):
+    ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
+    assert "eventlog.py wait" in hooks.stop(ev)["reason"]
+    assert hooks.stop({**ev, "background_tasks": [{"id": "b1"}]}) is None
+    assert eventlog.state(eventlog.LOG)["stop-guard"]["event"] == "waiting"
+
+
+def test_stuck_warns_on_the_third_identical_failure_and_opens_one_incident(tmp_path, monkeypatch):
+    monkeypatch.setattr(hooks, "STUCK", tmp_path / "stuck.json")
+    ev = {"session_id": "abcd1234-0", "tool_name": "Bash", "tool_input": {"command": "make"}, "error": "Exit code 2"}
+    assert hooks.stuck(ev) is None and hooks.stuck({**ev, "tool_input": {"command": "make -j"}}) is None
+    assert hooks.stuck(ev) is None
+    assert "failed 3 times" in hooks.stuck(ev)["hookSpecificOutput"]["additionalContext"]
+    assert hooks.stuck({**ev, "is_interrupt": True}) is None
+    for _ in range(3):
+        out = hooks.stuck(ev)
+    assert "failed 6 times" in out["hookSpecificOutput"]["additionalContext"]
+    assert [r["source"] for r in learn.open_incidents()] == ["stuck"]
+
+
+def test_wait_returns_once_every_job_has_finished(tmp_path):
+    log = tmp_path / "e.jsonl"
+    eventlog.emit("g1", "launch", log=log)
+    assert eventlog.wait(["g1"], timeout_min=0, log=log) == {}
+    eventlog.emit("g1", "end", log=log, rc="0")
+    assert eventlog.wait(["g1", "g2"], timeout_min=0, log=log).keys() == {"g1"}
+    assert eventlog.wait(["g1"], log=log)["g1"]["rc"] == "0"
+
+
+def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, tmp_path, monkeypatch):
+    import resume
+    acct = tmp_path / "acct"
+    tr = acct / "projects" / "p" / "abcd1234-full-id.jsonl"
+    tr.parent.mkdir(parents=True)
+    tr.write_text(json.dumps({"cwd": str(graph.parent)}) + "\n", encoding="utf-8")
+    monkeypatch.setitem(resume.CFG, "account_dirs", [str(acct)])
+    monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent", "--resume", "{session}", "-p", "{prompt}"])
+    monkeypatch.setattr(resume, "LAUNCHED", tmp_path / "resume.json")
+    later = datetime.now() + timedelta(minutes=45)
+    assert resume.due(graph) == []                                                 # active a moment ago
+    assert [(s, w) for s, _, _, w in resume.due(graph, later)] == [("abcd1234", "holds a")]
+    eventlog.emit("stop-guard", "stopped", session="abcd1234", reason="owner question")
+    assert resume.due(graph, later) == []                                          # parked with a reason
+    eventlog.emit("g9", "end", rc="0")
+    assert "job finished" in resume.due(graph, later)[0][3]                        # woken by a finished job
+    launched = []
+    monkeypatch.setattr(resume.subprocess, "Popen", lambda cmd, **k: launched.append((cmd, k["cwd"])))
+    assert resume.run(graph, later) == "abcd1234" and resume.run(graph, later) is None
+    (cmd, cwd), = launched
+    assert cmd[:3] == ["agent", "--resume", "abcd1234-full-id"] and "handoff-auto-abcd1234.md" in cmd[4]
+    assert cwd == str(graph.parent)
+
+
 def test_an_expired_claim_still_marks_the_session_as_working_the_graph(graph):
     t0 = datetime.now().astimezone()
     taskgraph.claim(graph, "b", "opus:eeee0000", 1, at=t0 - timedelta(hours=2))
