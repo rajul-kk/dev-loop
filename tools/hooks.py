@@ -134,6 +134,7 @@ def full_or_trailing_comment(line, suffix):
         return s[len(mk):].strip()
     if f"  {mk} " in line:
         before, after = line.split(f"  {mk} ", 1)
+        before = re.sub(r"\\.", "", before)
         if before.count('"') % 2 == 0 and before.count("'") % 2 == 0:   # an odd quote count: the mark is in a string
             return after.strip()
     return None

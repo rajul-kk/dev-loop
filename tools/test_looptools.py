@@ -706,6 +706,7 @@ def test_comment_check_flags_long_docstrings_narration_and_density():
     assert "Trim now" in out["hookSpecificOutput"]["additionalContext"]
     assert hooks.comment_check({"tool_input": {"file_path": "b.py", "new_string": "y = 2"}}) is None
     assert hooks.comment_problems("b.py", 'text = "  # previously enabled"') == []    # a mark inside a string
+    assert hooks.comment_problems("b.py", r'text = "say \"  # previously enabled"') == []
     header = "\n".join([f"#define K{i} {i}" for i in range(6)] + [f"typedef int t{i};" for i in range(10)])
     assert hooks.comment_problems("a.h", header) == []
     assert learn.report(entries=[])["hits"] == {"L145": 1}
