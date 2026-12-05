@@ -33,8 +33,13 @@ def save(path, tasks, ambitions=None):
     doc["tasks"] = tasks
     if ambitions is not None:
         doc["ambitions"] = ambitions
+    write_atomic(path, json.dumps(doc, indent=1))
+
+
+def write_atomic(path, text):
+    """Write beside the file, then replace it, so a reader never sees half a file."""
     tmp = Path(f"{path}.tmp")
-    tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 

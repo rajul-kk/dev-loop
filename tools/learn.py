@@ -21,14 +21,8 @@ def now():
 
 
 def records(log=None):
-    p = Path(log or LOG)
-    out = []
-    for ln in (p.read_text(encoding="utf-8").splitlines() if p.exists() else []):
-        try:
-            out.append(json.loads(ln))
-        except ValueError:
-            continue
-    return out
+    import eventlog
+    return eventlog.tail(0, log or LOG, tail_bytes=1 << 62)    # never rotated: read it all
 
 
 def append(rec, log=None):

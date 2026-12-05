@@ -168,9 +168,8 @@ def session(event):
     text = ("loop.py status at session start:\n" + buf.getvalue() +
             "\nArchitecture lints (read the full text in architecture-lints.md before designing a gate, task or dry "
             "run, and list the ones that apply in the design):\n" + "\n".join(arch))
-    path, sid8 = project_tasks(event.get("cwd")), str(event.get("session_id", ""))[:8]
-    import taskgraph
-    if event.get("source") == "compact" and path and work_left(taskgraph.load(path), sid8) is not None:
+    path, sid8, left = graph_session(event) if event.get("source") == "compact" else (None, "", None)
+    if left is not None:
         text += (f"\n\nJust compacted: read {path.parent / 'handoff.md'} ({age(path.parent / 'handoff.md')}) and "
                  f"your snapshot {snapshot_path(path, sid8)} before acting, then rewrite handoff.md if it is stale.")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
@@ -182,6 +181,13 @@ def project_tasks(cwd):
         if (d / "tasks.json").is_file():
             return d / "tasks.json"
     return Path(CFG["tasks"]) if CFG["tasks"] and Path(CFG["tasks"]).is_file() else None
+
+
+def graph_session(event, path=None):
+    """(tasks.json, session id's first 8 chars, work_left) for the hook event's project; work_left None if not ours."""
+    import taskgraph
+    path, sid8 = path or project_tasks(event.get("cwd")), str(event.get("session_id", ""))[:8]
+    return path, sid8, work_left(taskgraph.load(path), sid8) if path else None
 
 
 def work_left(tasks, sid8):
@@ -217,12 +223,9 @@ def stop(event, path=None):
     """Sends a session that worked the task graph back to work while it holds a task or agent tasks are free."""
     import eventlog
     import taskgraph
-    sid8, cap = str(event.get("session_id", ""))[:8], CFG["stop_nudges"]
-    path = path or project_tasks(event.get("cwd"))
-    if not cap or not path:
-        return None
-    left = work_left(taskgraph.load(path), sid8)
-    if not left or not (left[0] or left[1]):
+    cap = CFG["stop_nudges"]
+    path, sid8, left = graph_session(event, path)
+    if not cap or not left or not (left[0] or left[1]):
         return None
     if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
         eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
@@ -236,9 +239,7 @@ def stop(event, path=None):
         if n >= cap:
             return None
         counts = {k: counts[k] for k in list(counts)[-200:] if k != sid8} | {sid8: {"n": n + 1, "mark": mark}}
-        tmp = NUDGES.with_suffix(".tmp")
-        tmp.write_text(json.dumps(counts), encoding="utf-8")
-        tmp.replace(NUDGES)
+        taskgraph.write_atomic(NUDGES, json.dumps(counts))
     eventlog.emit("stop-guard", "nudge", session=sid8, held=held, free=free[:5])
     return {"decision": "block", "reason": (
         f"devloop stop guard ({n + 1} of {cap} without progress): " +
@@ -251,19 +252,11 @@ def stop(event, path=None):
 
 def last_texts(transcript, n=3, size=600):
     """The last `n` assistant text blocks of a transcript (JSON lines), oldest first, each cut to `size` chars."""
-    try:
-        with open(transcript, "rb") as f:
-            f.seek(0, 2)
-            f.seek(max(0, f.tell() - 2_000_000))
-            lines = f.read().decode("utf-8", "replace").splitlines()
-    except (OSError, TypeError):
+    import eventlog
+    if not transcript:
         return []
     out = []
-    for ln in reversed(lines):
-        try:
-            e = json.loads(ln)
-        except ValueError:
-            continue
+    for e in reversed(eventlog.tail(0, transcript, 2_000_000)):
         content = e.get("message", {}).get("content") if e.get("type") == "assistant" else None
         for c in reversed(content if isinstance(content, list) else []):
             if isinstance(c, dict) and c.get("type") == "text" and c.get("text", "").strip():
@@ -275,10 +268,7 @@ def last_texts(transcript, n=3, size=600):
 
 def pre_compact(event, path=None):
     """Writes this session's handoff-auto-<sid8>.md and returns text Claude Code adds to the summary prompt."""
-    import taskgraph
-    sid8 = str(event.get("session_id", ""))[:8]
-    path = path or project_tasks(event.get("cwd"))
-    left = work_left(taskgraph.load(path), sid8) if path else None
+    path, sid8, left = graph_session(event, path)
     if left is None:
         return None
     held, free, _ = left
