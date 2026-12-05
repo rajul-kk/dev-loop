@@ -48,7 +48,9 @@ tasks that have drifted apart.
 3. **Run the loop** below on each change, starting with `devloop`. While a job, review or owner answer is pending,
    work the next free task (`plan` lists them), one change at a time.
 4. **Long jobs** get a `context.md` and event-log line at launch, failure and finish.
-5. **End or compact.** Write the handoff brief and a `context.md` line.
+5. **End or compact.** Write the handoff brief and a `context.md` line. A Stop hook sends a session that still
+   holds a task, or has free tasks waiting, back to work unless it gives a reason; before compaction a hook saves a
+   state snapshot beside the handoff.
 
 ## The loop
 
@@ -137,6 +139,8 @@ hold are also checked in code:
 | no backslash-bearing heredocs fed to interpreters (lint L15) | `hooks.py bash-guard` |
 | memory and skills don't drift into copies; every skill is reachable from the loop | `memlint.py`, `skillcheck.py`, in the session status |
 | each loop step really ran | `receipts.py`, checked by the commit queue |
+| a session working the task graph doesn't stop while it holds a task or one is free, unless it states why (`Stopping: <reason>`) | `hooks.py stop` (Claude Code; capped by `stop_nudges`) |
+| compaction keeps the thread: a snapshot of held tasks and the last messages, and a summary told what to keep | `hooks.py pre-compact` (Claude Code) |
 
 The guards stop honest mistakes, not a determined agent (one that sets `GIT_INDEX_FILE` gets past gitguard).
 
