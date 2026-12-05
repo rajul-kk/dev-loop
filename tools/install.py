@@ -24,6 +24,8 @@ HOOKS = {   # event: (matcher or None, hooks.py name, timeout s)
     "SessionStart": (None, "session", 20),
     "PreToolUse": ("Bash|PowerShell", "bash-guard", 10),
     "PostToolUse": ("Edit|Write", "memory-check", 15),
+    "Stop": (None, "stop", 15),
+    "PreCompact": (None, "pre-compact", 15),
 }
 
 

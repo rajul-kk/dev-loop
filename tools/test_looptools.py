@@ -613,3 +613,52 @@ def test_rollback_also_undoes_config_and_local(tmp_path):
     rec.write_text(json.dumps({"steps": done}), encoding="utf-8")
     install.rollback(rec)
     assert not cfg_file.exists() and not (root / "LOCAL.md").exists()
+
+
+# ---- stop and pre-compact hooks ----
+@pytest.fixture
+def graph(tmp_path, monkeypatch):
+    monkeypatch.setattr(hooks, "NUDGES", tmp_path / "nudges.json")
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "events.jsonl")
+    monkeypatch.setitem(hooks.CFG, "stop_nudges", 2)
+    p = tmp_path / "proj" / "tasks.json"
+    p.parent.mkdir()
+    p.write_text(json.dumps({"tasks": {"a": {"deps": []}, "b": {"deps": []}, "c": {"deps": [], "owner": "student"},
+                                       "d": {"deps": ["a"]}}}), encoding="utf-8")
+    taskgraph.claim(p, "a", "opus:abcd1234")
+    return p
+
+
+def test_stop_sends_a_task_session_back_until_it_gives_a_reason_or_hits_the_cap(graph):
+    ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent / "src")}
+    out = hooks.stop(ev)
+    assert out["decision"] == "block" and "you hold a" in out["reason"] and "free agent tasks: b." in out["reason"]
+    assert hooks.stop({**ev, "session_id": "ffff0000-1"}) is None                  # never worked this graph
+    assert hooks.stop({**ev, "last_assistant_message": "Done.\nStopping: owner question on the bar"}) is None
+    assert eventlog.state(eventlog.LOG)["stop-guard"]["event"] == "stopped"
+    assert hooks.stop(ev)["decision"] == "block"                                   # nudge 2 of 2
+    assert hooks.stop(ev) is None                                                  # cap reached
+
+
+def test_stop_follows_a_session_after_it_ends_its_task_and_lets_it_go_when_nothing_is_left(graph):
+    ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
+    taskgraph.finish(graph, "a", "done", "opus:abcd1234")
+    assert taskgraph.load(graph)["a"]["ended_by"] == "opus:abcd1234"
+    assert "free agent tasks: b, d." in hooks.stop(ev)["reason"]
+    for t in "bd":
+        taskgraph.finish(graph, t, "done", "rev")
+    assert hooks.stop(ev) is None                                                  # only the student's task is left
+
+
+def test_pre_compact_writes_a_snapshot_and_steers_the_summary(graph, tmp_path):
+    tr = tmp_path / "t.jsonl"
+    tr.write_text("\n".join(json.dumps(e) for e in [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Running g12 dry run, log at x.log"}]}},
+        {"type": "user", "message": {"content": "ok"}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}}]), encoding="utf-8")
+    out = hooks.pre_compact({"session_id": "abcd1234-0000", "cwd": str(graph.parent), "transcript_path": str(tr),
+                             "trigger": "auto"})
+    snap = (graph.parent / "handoff-auto.md").read_text(encoding="utf-8")
+    assert "held by this session: a" in snap and "> Running g12 dry run" in snap and "handoff.md: missing" in snap
+    assert isinstance(out, str) and "holds (a)" in out and "handoff-auto.md" in out
+    assert hooks.pre_compact({"session_id": "ffff0000-1", "cwd": str(graph.parent)}) is None
