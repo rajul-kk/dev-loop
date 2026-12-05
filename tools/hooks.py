@@ -257,7 +257,8 @@ def stuck(event):
     if event.get("is_interrupt"):
         return None
     sid8, tool = str(event.get("session_id", ""))[:8], event.get("tool_name", "?")
-    key = hashlib.sha1(json.dumps([tool, event.get("tool_input")], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    call = {k: v for k, v in (event.get("tool_input") or {}).items() if k != "description"}    # prose, not the call
+    key = hashlib.sha1(json.dumps([tool, call], sort_keys=True, default=str).encode()).hexdigest()[:12]
     n = session_entry(STUCK, sid8, lambda mine: {**mine, key: mine.get(key, 0) + 1})[key]
     if n % STUCK_AT:
         return None

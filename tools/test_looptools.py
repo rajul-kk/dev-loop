@@ -661,7 +661,7 @@ def test_stuck_warns_on_the_third_identical_failure_and_opens_one_incident(tmp_p
     monkeypatch.setattr(hooks, "STUCK", tmp_path / "stuck.json")
     ev = {"session_id": "abcd1234-0", "tool_name": "Bash", "tool_input": {"command": "make"}, "error": "Exit code 2"}
     assert hooks.stuck(ev) is None and hooks.stuck({**ev, "tool_input": {"command": "make -j"}}) is None
-    assert hooks.stuck(ev) is None
+    assert hooks.stuck({**ev, "tool_input": {"command": "make", "description": "build again"}}) is None
     assert "failed 3 times" in hooks.stuck(ev)["hookSpecificOutput"]["additionalContext"]
     assert hooks.stuck({**ev, "is_interrupt": True}) is None
     for _ in range(3):
