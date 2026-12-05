@@ -1,10 +1,11 @@
 """Append-only event log shared by every job, scheduler and session (behaviour: README.md).
 
-CLI: python eventlog.py state | tail [n] | emit <job> <event> [key=value ...]
+CLI: python eventlog.py state | tail [n] | emit <job> <event> [key=value ...] | wait <job>... [--timeout-min N]
 """
 import json
 import os
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from stackconfig import CFG
 
 LOG = Path(os.environ.get("EVENTLOG", CFG["events_log"]))
 ROTATE_BYTES = 5 * 1024 * 1024
+FINISHED = {"end", "run-end", "recorded", "downloaded", "failed"}
 
 
 def emit(job, event, log=None, **details):
@@ -58,6 +60,17 @@ def state(log=None):
     return last
 
 
+def wait(jobs, timeout_min=720, poll_s=30, log=None):
+    """{job: last event} once every job's last event is a finishing one, or what finished by the timeout."""
+    end = time.monotonic() + timeout_min * 60
+    while True:
+        s = state(log)
+        done = {j: s[j] for j in jobs if j in s and s[j]["event"] in FINISHED}
+        if len(done) == len(jobs) or time.monotonic() >= end:
+            return done
+        time.sleep(poll_s)
+
+
 def main(argv):
     cmd = argv[0] if argv else "state"
     if cmd == "state":
@@ -71,6 +84,15 @@ def main(argv):
             print(json.dumps(r))
     elif cmd == "emit":
         print(emit(argv[1], argv[2], **dict(kv.split("=", 1) for kv in argv[3:])))
+    elif cmd == "wait" and len(argv) > 1:
+        jobs, mins = argv[1:], 720
+        if "--timeout-min" in jobs:
+            i = jobs.index("--timeout-min")
+            jobs, mins = jobs[:i] + jobs[i + 2:], float(jobs[i + 1])
+        done = wait(jobs, mins)
+        for job in jobs:
+            print(json.dumps(done.get(job, {"job": job, "event": "still running at timeout"})))
+        sys.exit(0 if len(done) == len(jobs) else 1)
     else:
         raise SystemExit(__doc__)
 

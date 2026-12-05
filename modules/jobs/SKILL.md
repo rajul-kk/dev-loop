@@ -35,7 +35,9 @@ LOCAL holds the machine's size, the detached-launch command, the job tables and 
 
 On every launch, failure, relaunch and finish: `python <tools>/eventlog.py emit <job> <event> k=v`, plus a
 `context.md` line (what, where, expected end, next action). To wait on a background command, use the harness's
-wait tool (**job-wait** in LOCAL's Tools), not sleep loops.
+wait tool (**job-wait** in LOCAL's Tools), not sleep loops. To wait on a detached job, run `python
+<tools>/eventlog.py wait <job>...` as a background command: it exits when each job logs its finish (`with_slot.sh`
+logs `end` itself), and the harness wakes the session.
 
 ## Remote compute (quota-limited notebooks, e.g. Kaggle)
 
