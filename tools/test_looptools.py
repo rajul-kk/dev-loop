@@ -655,6 +655,8 @@ def test_stop_lets_a_session_wait_on_a_background_task_and_says_how(graph):
     assert "eventlog.py wait" in hooks.stop(ev)["reason"]
     assert hooks.stop({**ev, "background_tasks": [{"id": "b1"}]}) is None
     assert eventlog.state(eventlog.LOG)["stop-guard"]["event"] == "waiting"
+    assert hooks.stop({**ev, "background_tasks": [{"id": "b1"}], "last_assistant_message": "Stopping: owner question"}) is None
+    assert eventlog.state(eventlog.LOG)["stop-guard"]["event"] == "stopped"         # parked, so resume skips it
 
 
 def test_stuck_warns_on_the_third_identical_failure_and_opens_one_incident(tmp_path, monkeypatch):
@@ -677,6 +679,9 @@ def test_wait_returns_once_every_job_has_finished(tmp_path):
     eventlog.emit("g1", "end", log=log, rc="0")
     assert eventlog.wait(["g1", "g2"], timeout_min=0, log=log).keys() == {"g1"}
     assert eventlog.wait(["g1"], log=log)["g1"]["rc"] == "0"
+    with pytest.raises(SystemExit):                                  # a log= detail would leave the shared log
+        eventlog.main(["emit", "g3", "end", "rc=0", f"log={tmp_path / 'job.log'}"])
+    assert not (tmp_path / "job.log").exists()
 
 
 def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, tmp_path, monkeypatch):
