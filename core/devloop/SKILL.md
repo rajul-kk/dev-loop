@@ -89,6 +89,11 @@ the one that governs a step before acting, and before reporting done check the w
 | - | A pull request | `pr` |
 | - | Context near full, session ending, work moving to another thread | `handoff` |
 
+**Leftovers** (owner, 6 Dec 2026): before step 10 or a done report, delete what the change left in the project:
+part files once merged, run logs once their result is recorded, intermediate data copies, build dirs, egg-info.
+Keep inputs, scripts, final results and anything a doc cites; grep for references first, and ask before deleting
+the owner's own files. A script that leaves debris is changed to remove it. Scratch work goes in the scratchpad.
+
 ## Records that last (untracked, in the project)
 
 | File | Holds | Rule |
