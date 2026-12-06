@@ -83,7 +83,10 @@ def main(argv):
         for r in tail(int(argv[1]) if len(argv) > 1 else 20):
             print(json.dumps(r))
     elif cmd == "emit":
-        print(emit(argv[1], argv[2], **dict(kv.split("=", 1) for kv in argv[3:])))
+        details = dict(kv.split("=", 1) for kv in argv[3:])
+        if "log" in details:
+            sys.exit("emit: log= would name the event log itself; call the detail something else (out=)")
+        print(emit(argv[1], argv[2], **details))
     elif cmd == "wait" and len(argv) > 1:
         jobs, mins = argv[1:], 720
         if "--timeout-min" in jobs:

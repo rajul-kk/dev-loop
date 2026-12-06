@@ -16,11 +16,11 @@ for _ in $(seq $(( wait * 2 + 1 ))); do
   [[ $S =~ ^[0-9a-f]{8}$ ]] && break
   sleep 30
 done
-[[ $S =~ ^[0-9a-f]{8}$ ]] || { echo "no slot: $S" > "$log"; python "$HERE/eventlog.py" emit "$job" end rc=no-slot log="$log" >/dev/null; exit 1; }
+[[ $S =~ ^[0-9a-f]{8}$ ]] || { echo "no slot: $S" > "$log"; python "$HERE/eventlog.py" emit "$job" end rc=no-slot out="$log" >/dev/null; exit 1; }
 # keep Windows awake while this job runs (owner 1 Dec 2026); the helper exits within 30 s after this script
 powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$(cygpath -w "$HERE/keep_awake.ps1")" "$pid" >/dev/null 2>&1 &
 "$@" > "$log" 2>&1
 rc=$?
 echo "rc=$rc" >> "$log"
 python "$HERE/slots.py" release "$S" "$rc"
-python "$HERE/eventlog.py" emit "$job" end rc="$rc" log="$log" >/dev/null   # wakes `eventlog.py wait` on this job
+python "$HERE/eventlog.py" emit "$job" end rc="$rc" out="$log" >/dev/null   # wakes `eventlog.py wait` on this job
