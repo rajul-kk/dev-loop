@@ -10,3 +10,4 @@ __pycache__/
 core/untangle-codebase/
 # job logs written by with_slot.sh runs
 tools/gates/
+.coverage

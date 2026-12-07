@@ -93,6 +93,11 @@ the one that governs a step before acting, and before reporting done check the w
 part files once merged, run logs once their result is recorded, intermediate data copies, build dirs, egg-info.
 Keep inputs, scripts, final results and anything a doc cites; grep for references first, and ask before deleting
 the owner's own files. A script that leaves debris is changed to remove it. Scratch work goes in the scratchpad.
+**Code too** (owner, 7 Dec 2026): remove the code and test code the change left unneeded (unused functions,
+parameters, flags and imports, commented-out code, debug prints, tests that duplicate another or test removed code,
+probe scripts, records a probe wrote to a shared log, `.coverage` and caches). Find them at step 4 with
+`vulture <dirs>` and `ruff check --select F401,F841,F811,ERA001`; delete only what is shown unused, never a check,
+guard or test that something still relies on (Ponytail, below).
 
 ## Records that last (untracked, in the project)
 
