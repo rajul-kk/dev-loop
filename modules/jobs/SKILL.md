@@ -20,14 +20,18 @@ LOCAL holds the machine's size, the detached-launch command, the job tables and 
   blocks every write.
 - **Priority:** unblocks a remote run > tests for a pending commit > optional work. **Never interrupt or kill another
   project's job**; message that session or tell the owner.
-- **Unknown peak:** run a small slice first and measure (`docker stats`, `/usr/bin/time -v`); claim the slot for the
-  measured peak scaled to full size with a superlinear margin. Record peaks and times in LOCAL's job table.
+- **Unknown peak:** `launch.py` measures each run's peak over its whole process tree and sizes the next run of the
+  same job from it (pass `auto` for the GB). For a first run of a big job, run a small slice first and scale its
+  measured peak to full size with a superlinear margin. Container jobs: measure with `docker stats`.
 - **Slots:** `python <tools>/slots.py status|acquire <job> <cls> <GB> <min> [pid]|release <id>` (stale when the pid
   is gone or past twice its time).
 - **Detached launch** (an agent's clean-up can kill its own shells, and their watchdogs with them):
-  `<tools>/with_slot.sh <dir> <job> <cls> <GB> <min> <wait_min> <log> <cmd...>`, started hidden and detached (LOCAL
-  has the command for this OS); it waits for the slot, logs, writes `rc=`, releases. Stop a slot-held job from its
-  leaf up, then check the slot table.
+  `python <tools>/launch.py [--pin <file>]... <dir> <job> <cls> <GB|auto> <min> <wait_min> <log> <cmd...>`. It prints
+  a run id and detaches itself; the worker waits for the slot, logs, writes `rc=`, releases and logs `end` with the
+  run id and peak. `--pin` each file the run reads that the command line doesn't name (a module the script
+  imports): a run whose pinned files change while it queues does not start (`rc=changed`), so edit freely and
+  relaunch. Stop a slot-held job from its leaf up, then check the slot table. (`with_slot.sh` is the older
+  launcher, with the same arguments and no run id.)
 - **After:** shut down the VM or container runtime when nothing needs it.
 - **Scheduler watches** that start heavy work on their own need the owner's explicit yes.
 
@@ -36,8 +40,10 @@ LOCAL holds the machine's size, the detached-launch command, the job tables and 
 On every launch, failure, relaunch and finish: `python <tools>/eventlog.py emit <job> <event> k=v`, plus a
 `context.md` line (what, where, expected end, next action). To wait on a background command, use the harness's
 wait tool (**job-wait** in LOCAL's Tools), not sleep loops. To wait on a detached job, run `python
-<tools>/eventlog.py wait <job>...` as a background command: it exits when each job logs its finish (`with_slot.sh`
-logs `end` itself), and the harness wakes the session.
+<tools>/eventlog.py wait run:<id>...` as a background command: it exits when each run logs its `end` (also when it
+got no slot or did not start), and the harness wakes the session. `wait <job>` follows a job name instead (add
+`--since <time>` when the name was used before); `wait task:<id>` waits until a task-graph task is done, such as a
+dependency another session is working.
 
 ## Remote compute (quota-limited notebooks, e.g. Kaggle)
 

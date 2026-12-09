@@ -59,7 +59,7 @@ the one that governs a step before acting, and before reporting done check the w
   milestone finishes, or its scope, budget or deadline changes: re-state confidence, re-chain its tasks, check
   `plan`, record why in `decisions.md`. A change of direction or scope is the owner's question.
 - **Stopping** (owner, 6 Dec 2026): while I hold a task or an agent task is free, I keep working; the Stop hook sends
-  me back otherwise. Waiting on jobs, I start `eventlog.py wait <jobs>` in the background and end the turn; I am
+  me back otherwise. Waiting on jobs, I start `eventlog.py wait <jobs|run:id|task:id>` in the background and end the turn; I am
   woken when they finish. I stop only when the owner says so, for an owner question, every free task waiting on a
   review or another agent, a budget or round limit, or the same task failing twice, and then end the message with
   `Stopping: <reason>`. Never write that line to get out of work. A tool call the stuck hook flags (failed three times

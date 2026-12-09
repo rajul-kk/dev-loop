@@ -9,12 +9,13 @@ the behaviour.
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
 | `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
-| `with_slot.sh` | run a command under a slot with a log, then log its `end` event (the caller detaches it) |
+| `launch.py` | run a command under a slot, detached, with a run id, pinned input files and its measured peak RAM |
+| `with_slot.sh` | the older bash launcher: a slot, a log and an `end` event, with no run id (the caller detaches it) |
 | `eventlog.py` | append-only event log shared by jobs and sessions |
 | `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
 | `memlint.py` | drift checks for memory files and the lint lists; ranks the lints that fit given files |
 | `learn.py` | the learning log: incidents, what each taught, lint hits, job timing |
-| `resume.py` | finds task-graph sessions gone idle with work left and resumes one |
+| `resume.py` | keeps claims in step with their sessions and resumes a session gone idle with work left |
 | `codegraph.py` | import graph and git co-change for untangle |
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
 | `hooks.py`, `gitguard.py` | harness hooks and git hooks that enforce the hard rules |
@@ -66,8 +67,28 @@ a job that could never fit (more than RAM minus 4 GB, or an unknown class) is re
 logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. `slots.py acquire` with a
 pid joins the queue: its first call files a ticket for that job and pid, and each call runs a pass and returns the
 slot once the ticket is granted (otherwise `queued: <position> of <n>`), so a caller polling it, like
-`with_slot.sh`, takes its turn; when the caller exits, its ticket is dropped. Without a pid it is refused while
-tickets wait. Requests in the same clock tick keep their arrival order.
+`with_slot.sh`, takes its turn; when the caller exits, its ticket is dropped (and `status` stops listing it at
+once). Without a pid it is refused while tickets wait. Requests in the same clock tick keep their arrival order.
+
+## launch.py
+
+`launch.py [--pin FILE]... [--fg] <dir> <job> <class> <GB|auto> <expected_min> <wait_min> <log> <cmd...>` takes the
+same arguments as `with_slot.sh`. It prints a run id, logs a `queued` event with it, and starts a detached worker
+that outlives the shell and the agent's tool call (`--fg` runs it in place). The worker files a queue ticket, waits
+up to `wait_min` for its slot, runs the command in `<dir>` with its output in `<log>` (relative to `<dir>`), then
+appends `rc=<code>`, releases the slot and logs `end` with `rc`, `run`, `out` and `peak_gb`. Every outcome ends
+with an `end` event carrying the run id, so `eventlog.py wait run:<id>` always wakes: `rc=no-slot` when the wait
+runs out, `rc=changed` when a pinned file changed while the job queued (it does not start; relaunch to run the new
+code), `rc=launch-error` with the traceback in the log if the launcher itself fails.
+
+- **Pinned files:** every argument that names a file under `<dir>` (the script and its inputs) plus each `--pin`
+  (a module the script imports, a config it reads). Files over 100 MB are pinned by size and modification time.
+- **Peak RAM:** measured over the whole process tree (a Windows job object; elsewhere the children's peak resident
+  size) and kept in the learning log for failed runs too. The slot reserves the highest of the job's last five
+  peaks plus 25% when that is more than the GB asked for; `auto` takes it, or the class default (light 1, medium
+  3, heavy 8 GB) before the job has a measured run.
+- On Windows `bash` and `sh` run Git's bash (not WSL's in System32), with no console window; the machine is kept
+  awake while the job runs.
 
 ## eventlog.py
 
@@ -75,9 +96,12 @@ One JSON line per event in `EVENTLOG` (or the config's `events_log`): `t` (local
 details (`emit("g92e", "start", pid=1234)`). `state()` gives each job's last event in the current file, so after a
 crash or reboot one call shows what ran and how it ended. Reads only the last 1 MB; before an append, a file over
 5 MB is rotated to `<name>.1.jsonl`, so `state()` no longer sees jobs whose last event was before the rotation.
-`wait <job>...` polls every 30 s (for up to 12 h, `--timeout-min`) until each job's last event is a finishing one
-(`end`, `run-end`, `recorded`, `downloaded`, `failed`) and prints them. Run it as a background command and Claude
-Code wakes the session when it exits. `with_slot.sh` logs `end rc=<code>` itself, so a slot job needs no one watching.
+`wait <target>...` polls every 30 s (for up to 12 h, `--timeout-min`) until each target's last event ends it,
+and prints them. A target is a job name (its last event is `end`, `run-end`, `recorded`, `downloaded` or `failed`),
+`run:<id>` (one `launch.py` run; another launch of the same job name never wakes it) or `task:<id>` (a task-graph
+task marked done or dropped). `--since <local ISO time>` ignores earlier events, for a job name reused across
+launches. Run it as a background command and Claude Code wakes the session when it exits. `launch.py` and
+`with_slot.sh` log `end rc=<code>` themselves, so a slot job needs no one watching.
 
 ## receipts.py
 
@@ -105,6 +129,7 @@ One JSON line per record in `learn_log` (default `~/.devstack/learning.jsonl`; n
 | decision | `decide`, or `finding` naming an existing lint | the incident, `lint` (new), `widened`, `missed` (an existing lint should have caught it: a repeat) or `none` with why; a lint id must exist |
 | hit | `hooks.py` when bash-guard denies an L15 heredoc or comment-check flags L145 | lint, where |
 | timing | `slots.py release` after a run that exited 0 (`with_slot.sh` passes the exit code), or `holders` dropping a job past twice its estimate | job, class, expected and actual minutes |
+| peak | `launch.py` after every run, failed ones included | job, peak GB, exit code |
 
 `report` (and the status line) gives open incidents and the oldest age, repeats per lint in 30 days, hook hits in 30
 days, the enforced share of all lints, "make a check" (lints missed twice or more that no tool enforces) and, per job
@@ -121,15 +146,26 @@ A session is due when it claimed or ended a task in the graph, still holds one o
 transcript (`projects/*/<session id>.jsonl` under each of `account_dirs`) has been idle `resume_idle_min` (30)
 minutes, it is not parked, and no running process names its full id on its command line (a session quiet while it
 waits on a job is still alive; resuming it would start a second copy). A session is parked when its last stop gave a `Stopping:` reason; it is due again once a job
-finishes after that stop. `check` lists due sessions, as does the status block's "resume due" line. `run` launches
-`resume_cmd` for the first due session across all graphs (task holders first), at most once per `resume_idle_min` per session,
-detached, in the transcript's last `cwd`, filling in `{session}` (the full id), `{prompt}` (read `handoff.md` and the
+finishes after that stop, or a task in its graph is marked done (a dependency it waited on). `check` lists due sessions, as does the status block's "resume due" line.
+
+`run` first keeps the claims in step with their sessions, in every graph: a claim with under an hour left whose
+session is still running and wrote to its transcript within the 4-hour lease is renewed (so a working session's
+claim never lapses unnoticed), and an expired claim whose session no longer runs and has been idle
+`resume_idle_min` is released with the holder recorded as `ended_by`. Claims by agents with no transcript under
+`account_dirs` are left alone. Each change is an event-log line (`resume upkeep`). This part needs no
+`resume_cmd`. It then launches `resume_cmd` for the first due session across all graphs (task holders first), at
+most once per `resume_idle_min` per session and at most `resume_max_per_day` (6) times in any 24 hours, detached, in the transcript's last `cwd`, filling in `{session}` (the full id), `{prompt}` (read `handoff.md` and the
 snapshot, then carry on), `{cwd}` and `{account}` (the account dir the transcript is under); `resume_env` adds
 environment variables with the same fields, such as `{"CLAUDE_CONFIG_DIR": "{account}"}` so each session resumes on
-its own account. `resume_cmd` is empty by default because launching agents uses quota. To turn it on, set it in
-`~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p", "{prompt}"]`, plus the permission mode
-the owner allows for unattended runs) and run `resume.py run` every 15 minutes: on Windows a Task Scheduler task
-running `pythonw <tools>/resume.py run`, elsewhere a cron line `*/15 * * * * python3 <tools>/resume.py run`.
+its own account. `resume_cmd` is empty by default because launching agents uses quota; `run` then only keeps the
+claims. Run `resume.py run` every 15 minutes either way: on Windows a Task Scheduler task running
+`pythonw <tools>/resume.py run`, elsewhere a cron line `*/15 * * * * python3 <tools>/resume.py run`. To resume
+sessions too, set `resume_cmd` in `~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p",
+"{prompt}"]`, plus the permission mode the owner allows for unattended runs).
+
+A session that is still open (T3 Code and similar keep the agent process alive between turns) is never resumed;
+for those, the agent itself waits in the background on what it needs (`eventlog.py wait run:<id>` or
+`task:<id>`) and is woken when it ends.
 
 ## codegraph.py
 
@@ -150,7 +186,7 @@ folder, a dangling link, a skill devloop names that doesn't exist or one devloop
 | Hook | Does |
 |---|---|
 | `hooks.py session` | puts `loop.py status` into the session context |
-| `hooks.py bash-guard` | denies a python/sed/perl/node heredoc holding a backslash (the shells re-read escapes), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
+| `hooks.py bash-guard` | denies a python/sed/perl/node/cat/tee heredoc whose body holds a backslash sequence that arrives changed (the Bash tool halves every `\\`, even under a quoted delimiter; an unquoted one also lets bash rewrite `\$`, `` \` `` and a line-ending backslash; a lone `\n` or `C:\Users` arrives intact), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
 | `hooks.py memory-check` | runs memlint after a write under a memory folder |
 | `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145) |
 | `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free (todo and ready, or running on an expired claim), naming them, unless the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) nudges in a row without progress (a claim or `ended_by` change resets the count), kept under a lock in `stop-nudges.json` beside the event log; a session with a background task running (such as `eventlog.py wait`) may stop, since Claude Code wakes it when that task exits; each nudge, wait and reasoned stop is an event-log line |
