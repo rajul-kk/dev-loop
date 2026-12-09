@@ -146,8 +146,15 @@ def decide(cls, ram_gb, live, total_gb, free_gb, heavy_dir_held):
     return True, "ok"
 
 
-def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb):
-    """Slot id, or None and the reason."""
+def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb, from_queue=False):
+    """Slot id, or None and the reason; a caller with a pid takes its turn in dispatch.py's queue."""
+    if not from_queue:
+        import dispatch  # here, not at the top: dispatch imports this module
+        if pid:
+            return dispatch.join(job, cls, ram_gb, expected_min, pid, root, mem)
+        dispatch.tick(root, mem)
+        if n := len(dispatch.waiting(root)):
+            return None, f"{n} job(s) queued first: pass a pid to take a turn"
     with _Mutex(root):
         live = holders(root)
         heavy = root / "heavy"

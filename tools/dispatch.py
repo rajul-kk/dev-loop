@@ -38,8 +38,10 @@ def request(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memo
     if float(ram_gb) > mem()[0] - slots.OS_RESERVE_GB:
         return None, f"{ram_gb} GB is more than this machine can ever reserve"
     t = dict(id=uuid.uuid4().hex[:8], job=job, cls=cls, ram_gb=float(ram_gb), expected_min=float(expected_min),
-             pid=int(pid), t=time.time_ns())
+             pid=int(pid))
     with slots._Mutex(_queue(root)):
+        # Windows clocks tick in milliseconds, so back-to-back requests could tie and fall to the random id
+        t["t"] = max(time.time_ns(), max((x["t"] for x in _tickets(root)), default=0) + 1)
         _write(root, t)
     return t["id"], "queued"
 
@@ -54,7 +56,8 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
                 continue
             if t.get("sid") or t["cls"] in full:
                 continue
-            sid = slots.acquire(t["job"], t["cls"], t["ram_gb"], t["expected_min"], t["pid"], root=root, mem=mem)[0]
+            sid = slots.acquire(t["job"], t["cls"], t["ram_gb"], t["expected_min"], t["pid"], root=root, mem=mem,
+                                from_queue=True)[0]
             if sid:
                 _write(root, dict(t, sid=sid))
                 eventlog.emit(t["job"], "granted", slot=sid, ticket=t["id"])
@@ -73,17 +76,41 @@ def wait(ticket, timeout_min=60, poll_s=30, root=slots.ROOT, mem=slots.memory_gb
     f = _queue(root) / f"{ticket}.json"
     end = time.monotonic() + timeout_min * 60
     while True:
-        tick(root, mem)
-        last = time.monotonic() >= end
-        with slots._Mutex(_queue(root)):
-            try:
-                sid = json.loads(f.read_text(encoding="utf-8")).get("sid")
-            except (OSError, ValueError):
-                return None
-            if sid or last:
-                f.unlink()
-                return sid
+        try:
+            tick(root, mem)
+            last = time.monotonic() >= end
+            with slots._Mutex(_queue(root)):
+                try:
+                    sid = json.loads(f.read_text(encoding="utf-8")).get("sid")
+                except (OSError, ValueError):
+                    return None
+                if sid or last:
+                    f.unlink()
+                    return sid
+        except TimeoutError:  # a waiter killed mid-tick leaves the lock until it goes stale; withdraw after that
+            pass
         time.sleep(poll_s)
+
+
+def join(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memory_gb):
+    """For a caller polling slots.acquire: files its ticket on the first call, returns its slot once granted."""
+    with slots._Mutex(_queue(root)):  # a ticket read mid-rewrite would look missing and be filed twice
+        mine = next((t for t in _tickets(root) if t["pid"] == int(pid) and t["job"] == job), None)
+    tid, why = (mine["id"], "") if mine else request(job, cls, ram_gb, expected_min, pid, root, mem)
+    if not tid:
+        return None, why
+    tick(root, mem)
+    f = _queue(root) / f"{tid}.json"
+    with slots._Mutex(_queue(root)):
+        try:
+            sid = json.loads(f.read_text(encoding="utf-8")).get("sid")
+        except (OSError, ValueError):
+            return None, "ticket gone"
+        if sid:
+            f.unlink()
+            return sid, "ok"
+        ahead = [t["id"] for t in waiting(root)]
+    return None, f"queued: {ahead.index(tid) + 1} of {len(ahead)}"
 
 
 def waiting(root=slots.ROOT):

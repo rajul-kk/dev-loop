@@ -146,10 +146,15 @@ def test_queue_grants_in_request_order(tmp_path, monkeypatch):
     a, b, c = (dispatch.request(j, cls, gb, 30, me, root=tmp_path, mem=high)[0]
                for j, cls, gb in (("a", "medium", 4), ("b", "light", 0.5), ("c", "medium", 6)))
     assert dispatch.tick(tmp_path, low) == []                     # a is short of RAM, so b may not pass it
+    direct = ("direct", "light", 0.5, 30, me)                     # a wrapper polling slots.acquire with its pid
+    assert slots.acquire(*direct, root=tmp_path, mem=low) == (None, "queued: 4 of 4")
+    d = dispatch.waiting(tmp_path)[-1]["id"]
     assert [t for t, _ in dispatch.tick(tmp_path, high)] == [a, b]  # c: 12 - 4.5 granted < 6 + 2 margin
-    assert [t["id"] for t in dispatch.waiting(tmp_path)] == [c]
+    assert [t["id"] for t in dispatch.waiting(tmp_path)] == [c, d]
     assert dispatch.wait(a, root=tmp_path, mem=low) and not (tmp_path / "queue" / f"{a}.json").exists()
-    assert dispatch.wait(c, timeout_min=0, root=tmp_path, mem=low) is None and dispatch.waiting(tmp_path) == []
+    assert dispatch.wait(c, timeout_min=0, root=tmp_path, mem=low) is None
+    assert slots.acquire("no-pid", "light", 0.5, 30, root=tmp_path, mem=low)[0] is None  # d is still ahead
+    assert slots.acquire(*direct, root=tmp_path, mem=high)[0] and dispatch.waiting(tmp_path) == []
     assert eventlog.state(tmp_path / "ev.jsonl")["a"]["event"] == "granted"
 
 
@@ -174,6 +179,20 @@ def test_queue_counts_new_grants_across_waiters(tmp_path, monkeypatch):
     a, b = (dispatch.request(j, "medium", 4, 30, me, root=tmp_path, mem=mem)[0] for j in "ab")
     assert [t for t, _ in dispatch.tick(tmp_path, mem)] == [a]
     assert dispatch.tick(tmp_path, mem) == []      # b's own waiter: a still counts against the 7 GB
+
+
+def test_wait_polls_on_through_a_busy_queue_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    mem, real, calls = (lambda: (15.7, 12.0)), dispatch.tick, []
+
+    def lock_left_by_a_killed_waiter_once(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TimeoutError("slots mutex busy for 15 s")
+        return real(*args)
+    monkeypatch.setattr(dispatch, "tick", lock_left_by_a_killed_waiter_once)
+    t = dispatch.request("j", "light", 1, 30, os.getpid(), root=tmp_path, mem=mem)[0]
+    assert dispatch.wait(t, timeout_min=1, poll_s=0, root=tmp_path, mem=mem)
 
 
 def test_queue_keeps_order_within_a_full_class(tmp_path, monkeypatch):
