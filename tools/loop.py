@@ -10,6 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import dispatch  # noqa: E402
 import eventlog  # noqa: E402
 from stackconfig import CFG  # noqa: E402
 import memlint  # noqa: E402
@@ -78,7 +79,8 @@ def machine_section(root=slots.ROOT, mem=slots.memory_gb, disk=disks):
         lines = owner.read_text(encoding="utf-8").splitlines() if owner.exists() else []
         heavy = next((ln[5:] for ln in lines if ln.startswith("job: ")), "held (no owner.txt)")[:100]
     return dict(free_gb=round(free, 1), total_gb=round(total, 1), heavy=heavy, disk_free_gb=disk(),
-                slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}" for h in slots.holders(root)])
+                slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}" for h in slots.holders(root)],
+                queue=[f"{t['job']} {t['cls']} {t['ram_gb']} GB" for t in dispatch.waiting(root)])
 
 
 def timer_section(sched=SCHED):
@@ -161,7 +163,7 @@ def show(r):
         print(f"  {j}: {e}")
     m = r["machine"]
     print("machine:", m.get("error") or f"{m['free_gb']} of {m['total_gb']} GB free; heavy: {m['heavy'] or 'free'}; "
-          f"slots: {', '.join(m['slots']) or 'none'}")
+          f"slots: {', '.join(m['slots']) or 'none'}; queue: {', '.join(m['queue']) or 'empty'}")
     if "disk_free_gb" in m:
         low = CFG["disk_low_gb"]
         print("disk free:", ", ".join(f"{d} {g} GB{f' LOW (under {low:g} GB): writes may fail' if g < low else ''}"
