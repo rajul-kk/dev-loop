@@ -3,6 +3,7 @@
 CLI: python resume.py check | run [tasks.json]
 """
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime
@@ -23,14 +24,22 @@ def transcript(sid8):
     return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
+def running_cmdlines():
+    """Every running process's command line, joined: a live agent names its session id there."""
+    cmd = (["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object CommandLine"]
+           if sys.platform == "win32" else ["ps", "-eo", "args"])
+    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+
+
 def due(path, now=None, idle_min=None):
-    """[(sid8, transcript, idle minutes, why)] for sessions with work left, idle past resume_idle_min, not parked."""
+    """[(sid8, transcript, idle minutes, why)] for sessions with work left, idle past resume_idle_min, not parked
+    and not still running (a session quiet while it waits on a job would get a second copy)."""
     now, idle_min = now or datetime.now(), idle_min or CFG["resume_idle_min"]
     tasks = taskgraph.load(path)
     agents = {c[1] for v in tasks.values() if (c := taskgraph.claim_state(v))} | {
         v["ended_by"] for v in tasks.values() if v.get("ended_by")}
     events = eventlog.tail(0)
-    out = []
+    out, running = [], None
     for sid8 in sorted({a.rsplit(":", 1)[-1] for a in agents if ":" in a}):
         left = hooks.work_left(tasks, sid8)
         tr = transcript(sid8)
@@ -41,6 +50,9 @@ def due(path, now=None, idle_min=None):
         parked = stops[-1]["t"] if stops and stops[-1]["event"] == "stopped" else None
         woke = parked and any(e["t"] >= parked and e.get("event") in eventlog.FINISHED for e in events)
         if idle < idle_min or (parked and not woke):
+            continue
+        running = running_cmdlines() if running is None else running
+        if tr.stem in running:
             continue
         why = f"holds {', '.join(left[0])}" if left[0] else f"free: {', '.join(left[1][:3])}"
         out.append((sid8, tr, round(idle), why + (" (a job finished since its reasoned stop)" if woke else "")))
@@ -58,10 +70,12 @@ def run(path, now=None):
             continue
         cwd = next((e["cwd"] for e in reversed(eventlog.tail(50, tr)) if e.get("cwd")), str(Path(path).parent))
         prompt = PROMPT.format(snap=hooks.snapshot_path(Path(path), sid8), tasks=Path(path).as_posix())
-        cmd = [a.format(session=tr.stem, prompt=prompt, cwd=cwd) for a in CFG["resume_cmd"]]
+        fill = dict(session=tr.stem, prompt=prompt, cwd=cwd, account=str(tr.parents[2]))
+        cmd = [a.format(**fill) for a in CFG["resume_cmd"]]
+        env = dict(os.environ, **{k: v.format(**fill) for k, v in CFG["resume_env"].items()})
         log = open(LAUNCHED.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8")
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-        subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=flags,
+        subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, creationflags=flags,
                          start_new_session=sys.platform != "win32")
         eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why)
         return sid8

@@ -766,20 +766,24 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     tr.write_text(json.dumps({"cwd": str(graph.parent)}) + "\n", encoding="utf-8")
     monkeypatch.setitem(resume.CFG, "account_dirs", [str(acct)])
     monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent", "--resume", "{session}", "-p", "{prompt}"])
+    monkeypatch.setitem(resume.CFG, "resume_env", {"AGENT_HOME": "{account}"})
     monkeypatch.setattr(resume, "LAUNCHED", tmp_path / "resume.json")
     later = datetime.now() + timedelta(minutes=45)
     assert resume.due(graph) == []                                                 # active a moment ago
+    monkeypatch.setattr(resume, "running_cmdlines", lambda: "agent --resume=abcd1234-full-id")
+    assert resume.due(graph, later) == []                                          # quiet but still running
+    monkeypatch.setattr(resume, "running_cmdlines", lambda: "")
     assert [(s, w) for s, _, _, w in resume.due(graph, later)] == [("abcd1234", "holds a")]
     eventlog.emit("stop-guard", "stopped", session="abcd1234", reason="owner question")
     assert resume.due(graph, later) == []                                          # parked with a reason
     eventlog.emit("g9", "end", rc="0")
     assert "job finished" in resume.due(graph, later)[0][3]                        # woken by a finished job
     launched = []
-    monkeypatch.setattr(resume.subprocess, "Popen", lambda cmd, **k: launched.append((cmd, k["cwd"])))
+    monkeypatch.setattr(resume.subprocess, "Popen", lambda cmd, **k: launched.append((cmd, k["cwd"], k["env"])))
     assert resume.run(graph, later) == "abcd1234" and resume.run(graph, later) is None
-    (cmd, cwd), = launched
+    (cmd, cwd, env), = launched
     assert cmd[:3] == ["agent", "--resume", "abcd1234-full-id"] and "handoff-auto-abcd1234.md" in cmd[4]
-    assert cwd == str(graph.parent)
+    assert cwd == str(graph.parent) and env["AGENT_HOME"] == str(acct)
 
 
 def test_an_expired_claim_still_marks_the_session_as_working_the_graph(graph):
