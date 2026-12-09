@@ -344,12 +344,14 @@ REPOS = ["d:/work/proj/repo-a", "d:/work/repob"]
 
 
 @pytest.mark.parametrize("cmd,cwd,blocked", [
-    ("python - <<'EOF'\np = r'C:\\Users\\x'\nEOF", "C:/", "L15"),                       # today's failures
-    ("cd x && python - <<EOF\nprint('a\\nb')\nEOF", "C:/", "L15"),
-    ("sed -i 's/a/b/' f <<'X'\nC:\\Users\nX", "C:/", "L15"),
-    ("python - <<'EOF'\nprint(1)\nEOF", "C:/", None),                                 # no backslash: fine
-    ("cat >> notes.md <<'EOF'\nC:\\Users\nEOF", "C:/", None),                         # cat copies verbatim
-    ("cat > fix_patch.py <<'EOF'\np = 'C:\\x'\nEOF", "C:/", None),                    # .py file name, not a tool
+    ("python - <<'EOF'\np = 'C:\\\\Users'\nEOF", "C:/", "L15"),                         # `\\` arrives halved
+    ("cat >> notes.md <<'EOF'\nsplit('\\\\')\nEOF", "C:/", "L15"),
+    ("cd x && python - <<EOF\nprint('\\$HOME')\nEOF", "C:/", "L15"),                  # unquoted: bash's own escapes
+    ("sed -i 's/a/b/' f <<X\nab \\\ncd\nX", "C:/", "L15"),
+    ("python - <<'EOF'\np = r'C:\\Users\\x'\nprint('a\\nb', '\\$')\nEOF", "C:/", None),  # lone backslashes arrive intact
+    ("cd x && python - <<EOF\nprint('a\\nb')\nEOF", "C:/", None),
+    ("python - <<'EOF'\nprint(\"it's\")\nEOF", "C:/", None),
+    ("cat > fix_patch.py <<'EOF'\np = 'C:\\x'\nEOF", "C:/", None),
     ("python script.py 'C:\\Users'", "C:/", None),
     ("git commit -m x", "D:/Work/proj/repo-a/gates", "queue"),
     ("cd D:/Work/RepoB && git push", "C:/", "queue"),

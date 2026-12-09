@@ -25,8 +25,12 @@ NARRATION = re.compile(r"\b(previously|now (?:uses|does|returns|takes)|changed (
                        re.IGNORECASE)
 STOP_REASON = re.compile(r"^\W*Stopping:\s*(\S.*)", re.MULTILINE | re.IGNORECASE)
 
-# the tool must be the command word: `cat > patch.py <<EOF` copies text verbatim and is fine
-HEREDOC = re.compile(r"(?:^|[\s;&|(])(python3?|py|sed|perl|node)(?:\.exe)?\s[^\n]*<<-?\s*(['\"]?)(\w+)\2", re.MULTILINE)
+# the tool must be the command word, so `echo "python <<EOF"` is not a heredoc to python
+HEREDOC = re.compile(r"(?:^|[\s;&|(])(python3?|py|sed|perl|node|cat|tee)(?:\.exe)?\s[^\n]*<<-?\s*(['\"]?)(\w+)\2",
+                     re.MULTILINE)
+# the Bash tool halves every `\\` even inside a quoted heredoc, while a lone `\n` or `C:\Users` arrives intact;
+# an unquoted delimiter also lets bash rewrite `\$`, `` \` `` and a line-ending backslash
+CHANGED = {True: re.compile(r"\\\\"), False: re.compile(r"\\\\|\\\$|\\`|\\$", re.MULTILINE)}
 GIT_WRITE = re.compile(r"\bgit\b(?:\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+))?(?:\s+-c\s+\S+)*\s+(commit|push)\b")
 # config block_hand_pushes: pushes are the schedulers' job only, never by hand, in any repo
 HAND_PUSH = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+(push|remote\s+(add|set-url))\b|\bgh\s+repo\s+create\b")
@@ -41,14 +45,14 @@ def scheduled_repos(sched=SCHED):
 
 
 def heredoc_with_backslash(cmd):
+    """The tool a heredoc feeds when its body holds a backslash sequence that would arrive changed, else None."""
     for m in HEREDOC.finditer(cmd):
-        lines = cmd[m.end():].split("\n")[1:]
         body = []
-        for ln in lines:
+        for ln in cmd[m.end():].split("\n")[1:]:
             if ln.strip() == m.group(3):
                 break
             body.append(ln)
-        if any("\\" in ln for ln in body):
+        if CHANGED[bool(m.group(2))].search("\n".join(body)):
             return m.group(1)
     return None
 
@@ -77,9 +81,10 @@ def bash_guard(event, repos=None):
     if tool:
         import learn
         learn.hit("L15", event.get("cwd") or "")
-        return deny(f"Blocked by the L15 hook: a heredoc fed to {tool} contains a backslash, which the shells re-read "
-                    "(Windows paths and \\n arrive changed). Write the script or text with the Write/Edit tool and "
-                    "run the file instead.")
+        return deny(f"Blocked by the L15 hook: a heredoc fed to {tool} holds a backslash sequence that arrives changed "
+                    "(`\\\\` is halved; with an unquoted delimiter also `\\$`, `\\`` and a line-ending `\\`). A lone "
+                    "backslash such as `\\n` or `C:\\Users` is fine. Write the text with the Write/Edit tool and run "
+                    "the file instead.")
     if CFG["block_hand_pushes"] and HAND_PUSH.search(cmd):
         return deny("Blocked by the push hook: pushes and remotes are the schedulers' job, never by hand (the "
                     "commit-queue skill). Queue the commit with queue.py instead.")
