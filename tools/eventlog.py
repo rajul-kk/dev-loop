@@ -1,6 +1,7 @@
 """Append-only event log shared by every job, scheduler and session (behaviour: README.md).
 
-CLI: python eventlog.py state | tail [n] | emit <job> <event> [key=value ...] | wait <job>... [--timeout-min N]
+CLI: python eventlog.py state | tail [n] | emit <job> <event> [key=value ...]
+                       | wait <job|run:id|task:id>... [--timeout-min N] [--since ISO-time]
 """
 import json
 import os
@@ -14,6 +15,7 @@ from stackconfig import CFG
 LOG = Path(os.environ.get("EVENTLOG", CFG["events_log"]))
 ROTATE_BYTES = 5 * 1024 * 1024
 FINISHED = {"end", "run-end", "recorded", "downloaded", "failed"}
+TASK_ENDS = {"done", "dropped"}
 
 
 def emit(job, event, log=None, **details):
@@ -60,19 +62,41 @@ def state(log=None):
     return last
 
 
-def wait(jobs, timeout_min=720, poll_s=30, log=None):
-    """{job: last event} once every job's last event is a finishing one, or what finished by the timeout."""
+def matches(target, e):
+    """Whether event `e` belongs to `target`: a job name, `run:<id>` (one launch) or `task:<id>` (a task-graph task)."""
+    if target.startswith("run:"):
+        return e.get("run") == target[4:]
+    if target.startswith("task:"):
+        return e.get("job") == "taskgraph" and e.get("task") == target[5:]
+    return e.get("job") == target
+
+
+def ends(target, e):
+    return e.get("event") in (TASK_ENDS if target.startswith("task:") else FINISHED)
+
+
+def wait(targets, timeout_min=720, poll_s=30, log=None, since=None):
+    """{target: last event} once every target's last event (at or after `since`) ends it, or those ended by the
+    timeout."""
     end = time.monotonic() + timeout_min * 60
     while True:
-        s = state(log)
-        done = {j: s[j] for j in jobs if j in s and s[j]["event"] in FINISHED}
-        if len(done) == len(jobs) or time.monotonic() >= end:
+        last = {}
+        for e in tail(0, log):
+            if since and e.get("t", "") < since:
+                continue
+            for t in targets:
+                if matches(t, e):
+                    last[t] = e
+        done = {t: e for t, e in last.items() if ends(t, e)}
+        if len(done) == len(targets) or time.monotonic() >= end:
             return done
         time.sleep(poll_s)
 
 
 def main(argv):
     cmd = argv[0] if argv else "state"
+    if cmd in ("-h", "--help"):
+        raise SystemExit(__doc__)
     if cmd == "state":
         s = state()
         if not s:
@@ -87,15 +111,17 @@ def main(argv):
         if "log" in details:
             sys.exit("emit: log= would name the event log itself; call the detail something else (out=)")
         print(emit(argv[1], argv[2], **details))
-    elif cmd == "wait" and len(argv) > 1:
-        jobs, mins = argv[1:], 720
-        if "--timeout-min" in jobs:
-            i = jobs.index("--timeout-min")
-            jobs, mins = jobs[:i] + jobs[i + 2:], float(jobs[i + 1])
-        done = wait(jobs, mins)
-        for job in jobs:
-            print(json.dumps(done.get(job, {"job": job, "event": "still running at timeout"})))
-        sys.exit(0 if len(done) == len(jobs) else 1)
+    elif cmd == "wait":
+        import argparse
+        ap = argparse.ArgumentParser(prog="eventlog.py wait")
+        ap.add_argument("targets", nargs="+", help="job names, run:<id> or task:<id>")
+        ap.add_argument("--timeout-min", type=float, default=720)
+        ap.add_argument("--since", help="ignore events before this local ISO time, e.g. 2026-12-10T05:00")
+        a = ap.parse_args(argv[1:])
+        done = wait(a.targets, a.timeout_min, since=a.since)
+        for t in a.targets:
+            print(json.dumps(done.get(t, {"target": t, "event": "still running at timeout"})))
+        sys.exit(0 if len(done) == len(a.targets) else 1)
     else:
         raise SystemExit(__doc__)
 

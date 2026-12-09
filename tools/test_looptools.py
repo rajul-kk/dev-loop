@@ -759,6 +759,29 @@ def test_wait_returns_once_every_job_has_finished(tmp_path):
     assert not (tmp_path / "job.log").exists()
 
 
+def test_wait_follows_one_run_a_task_or_events_since_a_time(tmp_path, monkeypatch):
+    log = tmp_path / "e.jsonl"
+    eventlog.emit("j", "end", log=log, rc="no-slot", run="old1")                # an earlier launch of the same job
+    eventlog.emit("j", "queued", log=log, run="new2")
+    assert eventlog.wait(["run:new2"], timeout_min=0, log=log) == {}           # the old end is another run's
+    assert eventlog.wait(["j"], timeout_min=0, log=log) == {}
+    eventlog.emit("j", "end", log=log, rc="0", run="new2")
+    assert eventlog.wait(["run:new2"], timeout_min=0, log=log)["run:new2"]["rc"] == "0"
+    assert eventlog.wait(["j"], timeout_min=0, log=log, since="2999-01-01") == {}
+    monkeypatch.setattr(eventlog, "LOG", log)
+    g = tmp_path / "tasks.json"
+    g.write_text(json.dumps({"tasks": {"t": {"deps": []}}}), encoding="utf-8")
+    taskgraph.claim(g, "t", "opus:1")
+    assert eventlog.wait(["task:t"], timeout_min=0) == {}
+    taskgraph.finish(g, "t", "done", "opus:1")
+    assert eventlog.wait(["task:t"], timeout_min=0)["task:t"]["event"] == "done"
+    for argv in (["wait", "--help"], ["wait", "-h"], ["--help"]):                 # help, never a job named -h
+        with pytest.raises(SystemExit):
+            eventlog.main(argv)
+    with pytest.raises(SystemExit):
+        taskgraph.main([str(g), "-h"])
+
+
 def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, tmp_path, monkeypatch):
     import resume
     acct = tmp_path / "acct"

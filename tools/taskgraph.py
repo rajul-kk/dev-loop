@@ -190,6 +190,9 @@ def finish(path, tid, status, agent=None, at=None):
         if agent:
             tasks[tid]["ended_by"] = agent      # the stop hook knows which session worked this graph
         save(path, tasks)
+    # `eventlog.py wait task:<id>` and resume.py's wake-up follow these
+    eventlog.emit("taskgraph", {"todo": "released"}.get(status, status), task=tid, agent=agent,
+                  tasks=Path(path).resolve().as_posix())
 
 
 def check(tasks):
@@ -285,7 +288,7 @@ def goals_check(tasks, text):
 
 
 def main(argv):
-    if len(argv) < 2:
+    if len(argv) < 2 or {"-h", "--help"} & set(argv):
         raise SystemExit(__doc__)
     path, cmd = argv[0], argv[1]
     tasks = load(path)
