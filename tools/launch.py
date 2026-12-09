@@ -1,0 +1,201 @@
+"""Run a command under a RAM slot, detached, with a run id that `eventlog.py wait run:<id>` follows (behaviour: README.md).
+
+CLI: python launch.py [--pin FILE]... [--fg] <dir> <job> <light|medium|heavy> <GB|auto> <expected_min> <wait_min> <log> <cmd...>
+"""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import traceback
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import dispatch  # noqa: E402
+import eventlog  # noqa: E402
+import learn  # noqa: E402
+import slots  # noqa: E402
+
+DEFAULT_GB = {"light": 1.0, "medium": 3.0, "heavy": 8.0}
+HEADROOM = 1.25
+HASH_MAX_BYTES = 100 * 2 ** 20  # bigger inputs are pinned by size and mtime: hashing them twice would delay the run
+
+
+def parse(argv):
+    ap = argparse.ArgumentParser(prog="launch.py", description=__doc__.splitlines()[0])
+    ap.add_argument("--pin", action="append", default=[], help="a file the run reads that cmd doesn't name (repeat)")
+    ap.add_argument("--fg", action="store_true", help="run in this process instead of detaching")
+    ap.add_argument("--run", help=argparse.SUPPRESS)
+    ap.add_argument("--pinned", help=argparse.SUPPRESS)
+    for name in ("dir", "job", "cls", "gb", "expected_min", "wait_min", "log"):
+        ap.add_argument(name)
+    ap.add_argument("cmd", nargs=argparse.REMAINDER)
+    a = ap.parse_args(argv)
+    if not a.cmd:
+        ap.error("no command to run")
+    if a.cls not in slots.LIMIT:
+        ap.error(f"class must be one of {sorted(slots.LIMIT)}")
+    if missing := [p for p in a.pin if not Path(a.dir, p).is_file()]:
+        ap.error(f"--pin files not found under {a.dir}: {missing}")
+    return a
+
+
+def fingerprint(path):
+    p = Path(path)
+    st = p.stat()
+    if st.st_size > HASH_MAX_BYTES:
+        return f"{st.st_size}:{st.st_mtime_ns}"
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def pins(a):
+    """{path: fingerprint} of each file the command names (relative to its dir) and each --pin file."""
+    files = {Path(a.dir, p).resolve() for p in [*a.cmd, *a.pin] if Path(a.dir, p).is_file()}
+    return {str(f): fingerprint(f) for f in sorted(files)}
+
+
+def size(job, cls, gb):
+    """(GB to reserve, why it differs from the request): the highest recent measured peak plus headroom wins over a
+    lower guess; `auto` takes it, or the class default before any run is measured."""
+    seen = learn.peak_gb(job)
+    want = round(seen * HEADROOM, 1) if seen else None
+    if gb == "auto":
+        return (want, f"{job} peaked at {seen} GB") if want else (DEFAULT_GB[cls], "no measured peak yet: class default")
+    if want and want > float(gb):
+        return want, f"raised from {gb} GB: {job} peaked at {seen} GB"
+    return float(gb), ""
+
+
+def main(argv):
+    a = parse(argv)
+    if a.run:
+        return work(a, a.run, json.loads(a.pinned))
+    run, pinned = uuid.uuid4().hex[:8], pins(a)
+    a.gb, why = size(a.job, a.cls, a.gb)
+    eventlog.emit(a.job, "queued", run=run, cls=a.cls, ram_gb=a.gb, out=str(Path(a.dir, a.log)), pinned=len(pinned))
+    print(run)
+    print(f"{a.job}: {a.cls}, {a.gb} GB{f' ({why})' if why else ''}, {len(pinned)} files pinned; "
+          f"wait with `eventlog.py wait run:{run}`", file=sys.stderr)
+    if a.fg:
+        return work(a, run, pinned)
+    spawn([sys.executable, str(Path(__file__).resolve()), "--run", run, "--pinned", json.dumps(pinned), a.dir, a.job,
+           a.cls, str(a.gb), a.expected_min, a.wait_min, a.log, *a.cmd])
+    return 0
+
+
+def spawn(cmd):
+    """Start the worker so it outlives this shell and the agent's tool call."""
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    if os.name != "nt":
+        return subprocess.Popen(cmd, start_new_session=True, **kw)
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:    # out of the caller's job object, which may kill its processes when the tool call ends
+        return subprocess.Popen(cmd, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kw)
+    except OSError:
+        return subprocess.Popen(cmd, creationflags=flags, **kw)
+
+
+def work(a, run, pinned):
+    log, sid = Path(a.dir, a.log), None
+    log.parent.mkdir(parents=True, exist_ok=True)
+
+    def end(rc, note=None, **details):
+        if note:
+            log.write_text(note + "\n", encoding="utf-8")
+        eventlog.emit(a.job, "end", rc=str(rc), run=run, out=str(log), **details)
+        return 0 if rc == 0 else 1
+    try:
+        tid, why = dispatch.request(a.job, a.cls, a.gb, a.expected_min, os.getpid(), root=slots.ROOT, mem=slots.memory_gb)
+        if not tid:
+            return end("no-slot", f"no slot: {why}")
+        sid = dispatch.wait(tid, float(a.wait_min), root=slots.ROOT, mem=slots.memory_gb)
+        if not sid:
+            return end("no-slot", f"no slot within {a.wait_min} min; relaunch or raise wait_min")
+        if changed := [p for p, f in pinned.items() if not Path(p).is_file() or fingerprint(p) != f]:
+            slots.release(sid, root=slots.ROOT, rc="changed")
+            return end("changed", f"not started: changed after launch, relaunch to run them: {changed}", changed=changed)
+        eventlog.emit(a.job, "started", run=run, slot=sid)
+        keep_awake()
+        with open(log, "w", encoding="utf-8") as out:
+            rc, peak = run_measured([exe(a.cmd[0]), *a.cmd[1:]], a.dir, out)
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(f"rc={rc}\n")
+        slots.release(sid, root=slots.ROOT, rc=str(rc))
+        if peak is not None:
+            learn.peak(a.job, peak, rc)
+        return end(rc, peak_gb=None if peak is None else round(peak, 2))
+    except Exception:  # noqa: BLE001  a launch that dies must still say so in its log and the event log
+        with open(log, "a", encoding="utf-8") as out:
+            out.write(traceback.format_exc())
+        if sid:
+            slots.release(sid, root=slots.ROOT, rc="launch-error")
+        return end("launch-error")
+
+
+def exe(name):
+    """On Windows `bash` would find WSL's in System32 first; prefer Git's, which the job scripts are written for."""
+    if os.name == "nt" and name in ("bash", "sh") and (git := shutil.which("git")):
+        b = Path(git).resolve().parents[1] / "bin" / "bash.exe"
+        if b.is_file():
+            return str(b)
+    return shutil.which(name) or name
+
+
+def keep_awake():
+    if os.name == "nt":   # cleared by Windows when this process exits
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
+
+
+def run_measured(cmd, cwd, out):
+    """(exit code, peak RAM in GB of the command's whole process tree, or None)."""
+    if os.name != "nt":
+        import resource
+        rc = subprocess.run(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+        kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss   # bytes on macOS
+        return rc, kb / (2 ** 30 if sys.platform == "darwin" else 2 ** 20)
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    k, job = _kernel32(), None
+    try:
+        job = k.CreateJobObjectW(None, None)
+        if not (job and k.AssignProcessToJobObject(job, int(proc._handle))):
+            job = None
+    finally:
+        rc = proc.wait()
+    if not job:
+        return rc, None
+    info = _JobInfo()
+    ok = k.QueryInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info), None)  # extended limit info
+    k.CloseHandle(job)
+    return rc, info.PeakJobMemoryUsed / 2 ** 30 if ok else None
+
+
+def _kernel32():
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    k.QueryInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return k
+
+
+class _JobInfo(ctypes.Structure):
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION."""
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
+                ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32),
+                *[(f"Io{i}", ctypes.c_uint64) for i in range(6)], ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

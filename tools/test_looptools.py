@@ -943,6 +943,58 @@ def test_peaks_are_kept_for_failed_runs_and_the_highest_recent_one_counts():
     assert learn.peak_gb("sim") == 2.0 and learn.peak_gb("sim", last=6) == 6.0      # the OOM run, while recent
 
 
+@pytest.fixture
+def launcher(tmp_path, monkeypatch):
+    import launch
+    monkeypatch.setattr(slots, "ROOT", tmp_path / "locks")
+    monkeypatch.setattr(slots, "memory_gb", lambda: (64.0, 60.0))
+    (tmp_path / "job").mkdir()
+    return launch, tmp_path / "job"
+
+
+def run_events(run):
+    return [e["event"] for e in eventlog.tail(0) if e.get("run") == run]
+
+
+def test_launch_runs_under_a_slot_and_records_its_peak(launcher, capsys):
+    launch, d = launcher
+    (d / "alloc.py").write_text("x = bytearray(300 * 2 ** 20)\nprint('ok')\n", encoding="utf-8")
+    argv = ["--fg", str(d), "alloc", "light", "0.5", "5", "1", "out/alloc.log", sys.executable, "alloc.py"]
+    assert launch.main(argv) == 0
+    run = capsys.readouterr().out.split()[0]
+    end = eventlog.wait([f"run:{run}"], timeout_min=0)[f"run:{run}"]
+    assert run_events(run) == ["queued", "started", "end"] and end["rc"] == "0"
+    assert (d / "out" / "alloc.log").read_text(encoding="utf-8").split() == ["ok", "rc=0"]
+    assert 0.25 < end["peak_gb"] < 2 and learn.peak_gb("alloc") == end["peak_gb"]  # the child's 300 MB, not ours
+    assert slots.holders(slots.ROOT) == [] and dispatch.waiting(slots.ROOT) == []
+    assert launch.size("alloc", "light", "0.1")[0] == round(end["peak_gb"] * launch.HEADROOM, 1)  # a low guess is raised
+    assert launch.size("alloc", "light", "9") == (9.0, "") and launch.size("new", "medium", "auto")[0] == 3.0
+
+
+def test_launch_refuses_a_run_whose_files_changed_while_it_queued(launcher, capsys):
+    launch, d = launcher
+    (d / "stage.py").write_text("v = 1\n", encoding="utf-8")
+    (d / "run.sh").write_text("python -c 'import stage'\n", encoding="utf-8")
+    a = launch.parse([str(d), "j", "light", "0.5", "5", "1", "j.log", "bash", "run.sh", "--pin-me-not"])
+    with pytest.raises(SystemExit):
+        launch.parse(["--pin", "nope.py", str(d), "j", "light", "0.5", "5", "1", "j.log", "bash", "run.sh"])
+    a.pin = ["stage.py"]                                                        # imported by run.sh, not named
+    pinned = launch.pins(a)
+    assert sorted(Path(p).name for p in pinned) == ["run.sh", "stage.py"] and a.cmd[-1] == "--pin-me-not"
+    (d / "stage.py").write_text("v = 2\n", encoding="utf-8")                   # edited while the job waited
+    assert launch.work(a, "r1", pinned) == 1
+    assert run_events("r1") == ["end"] and eventlog.tail(1)[0]["rc"] == "changed"
+    assert "stage.py" in (d / "j.log").read_text(encoding="utf-8") and slots.holders(slots.ROOT) == []
+
+
+def test_launch_ends_loudly_without_a_slot(launcher, monkeypatch):
+    launch, d = launcher
+    monkeypatch.setattr(slots, "memory_gb", lambda: (64.0, 1.0))
+    a = launch.parse([str(d), "j", "light", "0.5", "5", "0", "j.log", sys.executable, "-c", "pass"])
+    assert launch.work(a, "r2", {}) == 1 and eventlog.tail(1)[0]["rc"] == "no-slot"
+    assert dispatch.waiting(slots.ROOT) == [] and "no slot within 0 min" in (d / "j.log").read_text(encoding="utf-8")
+
+
 def test_queue_status_leaves_out_a_dead_launchers_ticket(tmp_path, monkeypatch):
     monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
     dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
