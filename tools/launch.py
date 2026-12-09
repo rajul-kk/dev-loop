@@ -54,16 +54,16 @@ def fingerprint(path):
 
 
 def pins(a):
-    """{path: fingerprint} of each file the command names (relative to its dir) and each --pin file."""
-    files = {Path(a.dir, p).resolve() for p in [*a.cmd, *a.pin] if Path(a.dir, p).is_file()}
+    """{path: fingerprint} of each file under dir the command names, and each --pin file."""
+    root = Path(a.dir).resolve()
+    files = {f for p in [*a.cmd, *a.pin] if (f := Path(a.dir, p).resolve()).is_file() and f.is_relative_to(root)}
     return {str(f): fingerprint(f) for f in sorted(files)}
 
 
 def size(job, cls, gb):
-    """(GB to reserve, why it differs from the request): the highest recent measured peak plus headroom wins over a
-    lower guess; `auto` takes it, or the class default before any run is measured."""
+    """(GB to reserve, why): a measured peak plus headroom, capped at what the machine can reserve, beats a lower guess."""
     seen = learn.peak_gb(job)
-    want = round(seen * HEADROOM, 1) if seen else None
+    want = min(round(seen * HEADROOM, 1), round(slots.memory_gb()[0] - slots.OS_RESERVE_GB, 1)) if seen else None
     if gb == "auto":
         return (want, f"{job} peaked at {seen} GB") if want else (DEFAULT_GB[cls], "no measured peak yet: class default")
     if want and want > float(gb):
@@ -83,8 +83,12 @@ def main(argv):
           f"wait with `eventlog.py wait run:{run}`", file=sys.stderr)
     if a.fg:
         return work(a, run, pinned)
-    spawn([sys.executable, str(Path(__file__).resolve()), "--run", run, "--pinned", json.dumps(pinned), a.dir, a.job,
-           a.cls, str(a.gb), a.expected_min, a.wait_min, a.log, *a.cmd])
+    try:
+        spawn([sys.executable, str(Path(__file__).resolve()), "--run", run, "--pinned", json.dumps(pinned), a.dir,
+               a.job, a.cls, str(a.gb), a.expected_min, a.wait_min, a.log, *a.cmd])
+    except OSError:
+        eventlog.emit(a.job, "end", rc="launch-error", run=run)
+        raise
     return 0
 
 
@@ -152,20 +156,21 @@ def keep_awake():
 
 
 def run_measured(cmd, cwd, out):
-    """(exit code, peak RAM in GB of the command's whole process tree, or None)."""
+    """(exit code, peak RAM in GB: the whole process tree on Windows, its largest process on POSIX; or None)."""
     if os.name != "nt":
         import resource
         rc = subprocess.run(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
         kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss   # bytes on macOS
         return rc, kb / (2 ** 30 if sys.platform == "darwin" else 2 ** 20)
-    proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
     k, job = _kernel32(), None
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            creationflags=subprocess.CREATE_NO_WINDOW | 0x4)   # suspended until it is in the job
     try:
         job = k.CreateJobObjectW(None, None)
         if not (job and k.AssignProcessToJobObject(job, int(proc._handle))):
             job = None
     finally:
+        k.NtResumeProcess(int(proc._handle))
         rc = proc.wait()
     if not job:
         return rc, None
@@ -183,6 +188,8 @@ def _kernel32():
     k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
     k.QueryInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p)
     k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k.NtResumeProcess = ctypes.WinDLL("ntdll").NtResumeProcess
+    k.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     return k
 
 

@@ -102,7 +102,7 @@ def scan(events=None, log=None):
                 except (KeyError, ValueError):
                     continue
                 fail = "FAIL" if e.get("verdict") == "FAIL" else "rc" if e.get("event") == "end" else None
-                failed = fail == "FAIL" or (fail == "rc" and str(e.get("rc", "0")) != "0")
+                failed = fail == "FAIL" or (fail == "rc" and str(e.get("rc", "0")) not in ("0", "changed"))
                 key = f"{e.get('job')}|{fail}"
                 if at >= since and failed and key not in seen:
                     seen.add(key)

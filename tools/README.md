@@ -83,9 +83,10 @@ code), `rc=launch-error` with the traceback in the log if the launcher itself fa
 
 - **Pinned files:** every argument that names a file under `<dir>` (the script and its inputs) plus each `--pin`
   (a module the script imports, a config it reads). Files over 100 MB are pinned by size and modification time.
-- **Peak RAM:** measured over the whole process tree (a Windows job object; elsewhere the children's peak resident
-  size) and kept in the learning log for failed runs too. The slot reserves the highest of the job's last five
-  peaks plus 25% when that is more than the GB asked for; `auto` takes it, or the class default (light 1, medium
+- **Peak RAM:** on Windows the whole process tree's (a job object the command starts inside); elsewhere its
+  largest single process's, so a job of several big workers is under-measured. Kept in the learning log for failed
+  runs too. The slot reserves the highest of the job's last five peaks plus 25% (at most what the machine can
+  reserve) when that is more than the GB asked for; `auto` takes it, or the class default (light 1, medium
   3, heavy 8 GB) before the job has a measured run.
 - On Windows `bash` and `sh` run Git's bash (not WSL's in System32), with no console window; the machine is kept
   awake while the job runs.
@@ -99,7 +100,7 @@ crash or reboot one call shows what ran and how it ended. Reads only the last 1 
 `wait <target>...` polls every 30 s (for up to 12 h, `--timeout-min`) until each target's last event ends it,
 and prints them. A target is a job name (its last event is `end`, `run-end`, `recorded`, `downloaded` or `failed`),
 `run:<id>` (one `launch.py` run; another launch of the same job name never wakes it) or `task:<id>` (a task-graph
-task marked done or dropped). `--since <local ISO time>` ignores earlier events, for a job name reused across
+task marked done or dropped, in any graph). `--since <local ISO time>` ignores earlier events, for a job name reused across
 launches. Run it as a background command and Claude Code wakes the session when it exits. `launch.py` and
 `with_slot.sh` log `end rc=<code>` themselves, so a slot job needs no one watching.
 
@@ -152,7 +153,8 @@ finishes after that stop, or a task in its graph is marked done (a dependency it
 session is still running and wrote to its transcript within the 4-hour lease is renewed (so a working session's
 claim never lapses unnoticed), and an expired claim whose session no longer runs and has been idle
 `resume_idle_min` is released with the holder recorded as `ended_by`. Claims by agents with no transcript under
-`account_dirs` are left alone. Each change is an event-log line (`resume upkeep`). This part needs no
+`account_dirs` are left alone. "Running" means a process names the session id on its command line (a resumed or
+relaunched session); one started without its id there is never renewed, so it renews its own long claims. Each change is an event-log line (`resume upkeep`). This part needs no
 `resume_cmd`. It then launches `resume_cmd` for the first due session across all graphs (task holders first), at
 most once per `resume_idle_min` per session and at most `resume_max_per_day` (6) times in any 24 hours, detached, in the transcript's last `cwd`, filling in `{session}` (the full id), `{prompt}` (read `handoff.md` and the
 snapshot, then carry on), `{cwd}` and `{account}` (the account dir the transcript is under); `resume_env` adds
