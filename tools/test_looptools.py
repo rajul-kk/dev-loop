@@ -25,6 +25,7 @@ import taskgraph  # noqa: E402
 @pytest.fixture(autouse=True)
 def _learn_log(tmp_path, monkeypatch):
     monkeypatch.setattr(learn, "LOG", tmp_path / "learning.jsonl")
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "events.jsonl")
 
 
 # ---- 1 task graph ----
@@ -780,7 +781,14 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     assert "job finished" in resume.due(graph, later)[0][3]                        # woken by a finished job
     launched = []
     monkeypatch.setattr(resume.subprocess, "Popen", lambda cmd, **k: launched.append((cmd, k["cwd"], k["env"])))
-    assert resume.run(graph, later) == "abcd1234" and resume.run(graph, later) is None
+    monkeypatch.setitem(resume.CFG, "tasks", "")
+    assert resume.graphs() == [graph]                                              # found from the session's cwd
+    other = tmp_path / "other" / "tasks.json"
+    other.parent.mkdir()
+    other.write_text(json.dumps({"tasks": {"z": {"deps": []}}}), encoding="utf-8")
+    taskgraph.claim(other, "z", "opus:ffff0000")
+    assert resume.graphs() == sorted([graph, other])                               # and from a claim made anywhere
+    assert resume.run(resume.graphs(), later) == "abcd1234" and resume.run([graph], later) is None
     (cmd, cwd, env), = launched
     assert cmd[:3] == ["agent", "--resume", "abcd1234-full-id"] and "handoff-auto-abcd1234.md" in cmd[4]
     assert cwd == str(graph.parent) and env["AGENT_HOME"] == str(acct)

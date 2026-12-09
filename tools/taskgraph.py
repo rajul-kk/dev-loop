@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import eventlog
 from stalelock import break_stale
 
 LEASE_H = 4.0
@@ -170,7 +171,9 @@ def claim(path, tid, agent, hours=LEASE_H, renew=False, at=None):
         if st and st[0] == "expired" and st[1] != agent:
             t["claim"]["took_over_from"] = st[1]
         save(path, tasks)
-        return t["claim"]
+    # resume.py finds every project's graph from these, whatever directory the session runs in
+    eventlog.emit("taskgraph", "renewed" if renew else "claimed", task=tid, agent=agent, tasks=Path(path).resolve().as_posix())
+    return t["claim"]
 
 
 def finish(path, tid, status, agent=None, at=None):
