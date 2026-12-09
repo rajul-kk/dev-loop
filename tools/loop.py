@@ -113,12 +113,12 @@ SECTIONS = [("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
-            ("resume", lambda a: resume_section(a.tasks))]
+            ("resume", lambda a: resume_section())]
 
 
-def resume_section(path):
+def resume_section():
     import resume
-    return [f"{s} idle {i} min, {w}" for s, _, i, w in resume.due(Path(path))] if path else []
+    return [f"{s} ({p.parent.name}) idle {i} min, {w}" for p in resume.graphs() for s, _, i, w in resume.due(p)]
 
 
 def learning_section():
