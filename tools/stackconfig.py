@@ -25,6 +25,7 @@ DEFAULTS = {
     "resume_idle_min": 30,                                    # resume.py: a session idle this long with work left is due
     "resume_cmd": [],                                         # resume.py run: argv with {session} {prompt} {cwd} {account}; empty: check only
     "resume_env": {},                                         # resume.py run: extra env vars, same fields (e.g. the account's config dir)
+    "resume_max_per_day": 6,                                  # resume.py run: launches in any 24 h, across all sessions
     "block_hand_pushes": False,                              # deny every hand `git push`/new remote, any repo
     "guard_skip": [],                                         # queued repos that get no git hooks
     "instruction_files": [],                                  # global instruction files that get the ALWAYS.md block

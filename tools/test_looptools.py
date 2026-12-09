@@ -801,7 +801,7 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     eventlog.emit("stop-guard", "stopped", session="abcd1234", reason="owner question")
     assert resume.due(graph, later) == []                                          # parked with a reason
     eventlog.emit("g9", "end", rc="0")
-    assert "job finished" in resume.due(graph, later)[0][3]                        # woken by a finished job
+    assert "job or task finished" in resume.due(graph, later)[0][3]                # woken by a finished job
     launched = []
     monkeypatch.setattr(resume.subprocess, "Popen", lambda cmd, **k: launched.append((cmd, k["cwd"], k["env"])))
     monkeypatch.setitem(resume.CFG, "tasks", "")
@@ -815,6 +815,51 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     (cmd, cwd, env), = launched
     assert cmd[:3] == ["agent", "--resume", "abcd1234-full-id"] and "handoff-auto-abcd1234.md" in cmd[4]
     assert cwd == str(graph.parent) and env["AGENT_HOME"] == str(acct)
+
+
+def test_upkeep_renews_live_sessions_claims_and_releases_ended_ones(graph, tmp_path, monkeypatch):
+    import resume
+    acct = tmp_path / "acct" / "projects" / "p"
+    acct.mkdir(parents=True)
+    monkeypatch.setitem(resume.CFG, "account_dirs", [str(tmp_path / "acct")])
+    t0 = datetime.now().astimezone()
+    taskgraph.claim(graph, "b", "opus:dead0000", 1, at=t0 - timedelta(hours=2))
+    taskgraph.claim(graph, "d", "codex:nofile00", 1, at=t0 - timedelta(hours=2))   # no transcript: left alone
+    for sid, idle_h in (("abcd1234", 0), ("dead0000", 2)):
+        tr = acct / f"{sid}-full.jsonl"
+        tr.write_text("{}\n", encoding="utf-8")
+        os.utime(tr, (t0.timestamp() - idle_h * 3600,) * 2)
+    assert resume.upkeep(graph, "claude --resume abcd1234-full", t0) == ["released b from opus:dead0000"]
+    t = taskgraph.load(graph)
+    assert t["b"]["status"] == "todo" and t["b"]["ended_by"] == "opus:dead0000" and "claim" not in t["b"]
+    assert t["d"]["claim"]["agent"] == "codex:nofile00" and t["a"]["claim"]["agent"] == "opus:abcd1234"
+    late = t0 + timedelta(hours=3.5)                                               # a's lease nearly over
+    assert resume.upkeep(graph, "", late) == []                                    # not running: no renewal
+    assert resume.upkeep(graph, "claude --resume abcd1234-full", late) == ["renewed a for opus:abcd1234"]
+    assert taskgraph.load(graph)["a"]["claim"]["until"] == (late.astimezone() + timedelta(hours=4)).isoformat(
+        timespec="seconds")
+
+
+def test_resume_budget_and_a_finished_dependency_wakes_a_parked_session(graph, tmp_path, monkeypatch):
+    import resume
+    tr = tmp_path / "acct" / "projects" / "p" / "abcd1234-full-id.jsonl"
+    tr.parent.mkdir(parents=True)
+    tr.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setitem(resume.CFG, "account_dirs", [str(tmp_path / "acct")])
+    monkeypatch.setattr(resume, "running_cmdlines", lambda: "")
+    later = datetime.now() + timedelta(minutes=45)
+    eventlog.emit("stop-guard", "stopped", session="abcd1234", reason="d waits on a")
+    assert resume.due(graph, later) == []
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"tasks": {"z": {"deps": []}}}), encoding="utf-8")
+    taskgraph.finish(other, "z", "done")                                           # another graph's task: still parked
+    assert resume.due(graph, later) == []
+    taskgraph.finish(graph, "b", "done")                                           # a task in its own graph
+    assert resume.due(graph, later)[0][0] == "abcd1234"
+    for _ in range(2):
+        eventlog.emit("resume", "launched", session="x")
+    monkeypatch.setitem(resume.CFG, "resume_max_per_day", 2)
+    assert resume.run([graph], later) is None and resume.launched_today(later) == 2
 
 
 def test_an_expired_claim_still_marks_the_session_as_working_the_graph(graph):

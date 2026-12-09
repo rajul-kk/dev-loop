@@ -1,4 +1,4 @@
-"""Find task-graph sessions gone idle with work left, and resume one with the config's resume_cmd (behaviour: README.md).
+"""Keep task-graph claims in step with their sessions, and resume one gone idle with work left (behaviour: README.md).
 
 CLI: python resume.py check | run [tasks.json]   (default: every project a session worked in over the last 3 days)
 """
@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import eventlog
@@ -15,6 +15,7 @@ import taskgraph
 from stackconfig import CFG
 
 LAUNCHED = Path(CFG["events_log"]).parent / "resume.json"
+RENEW_H = 1  # a live session's claim is renewed once it has less than this left
 PROMPT = ("Resumed by resume.py after this session went idle with work left. Use devloop: read handoff.md and "
           "{snap}, run `taskgraph.py {tasks} plan`, then carry on with the tasks you hold or the next free one.")
 
@@ -54,7 +55,7 @@ def due(path, now=None, idle_min=None):
     tasks = taskgraph.load(path)
     agents = {c[1] for v in tasks.values() if (c := taskgraph.claim_state(v))} | {
         v["ended_by"] for v in tasks.values() if v.get("ended_by")}
-    events = eventlog.tail(0)
+    events, graph = eventlog.tail(0), Path(path).resolve().as_posix()
     out, running = [], None
     for sid8 in sorted({a.rsplit(":", 1)[-1] for a in agents if ":" in a}):
         left = hooks.work_left(tasks, sid8)
@@ -64,21 +65,55 @@ def due(path, now=None, idle_min=None):
         idle = (now.timestamp() - tr.stat().st_mtime) / 60
         stops = [e for e in events if e.get("job") == "stop-guard" and e.get("session") == sid8]
         parked = stops[-1]["t"] if stops and stops[-1]["event"] == "stopped" else None
-        woke = parked and any(e["t"] >= parked and e.get("event") in eventlog.FINISHED for e in events)
+        woke = parked and any(e["t"] >= parked and (e.get("event") in eventlog.FINISHED or (
+            e.get("event") == "done" and e.get("tasks") == graph)) for e in events)
         if idle < idle_min or (parked and not woke):
             continue
         running = running_cmdlines() if running is None else running
         if tr.stem in running:
             continue
         why = f"holds {', '.join(left[0])}" if left[0] else f"free: {', '.join(left[1][:3])}"
-        out.append((sid8, tr, round(idle), why + (" (a job finished since its reasoned stop)" if woke else "")))
+        out.append((sid8, tr, round(idle), why + (" (a job or task finished since its reasoned stop)" if woke else "")))
     return sorted(out, key=lambda d: (not d[3].startswith("holds"), d[2]))
+
+
+def upkeep(path, running, now=None):
+    """Renews claims whose session still runs and worked within the lease; releases expired ones whose session has
+    ended and gone idle. Returns what it did."""
+    at, did = (now or datetime.now()).astimezone(), []
+    for tid, v in taskgraph.load(path).items():
+        st = taskgraph.claim_state(v, at)
+        tr = transcript(st[1].rsplit(":", 1)[-1]) if st and ":" in st[1] else None
+        if tr is None:      # unclaimed, or a holder with no transcript here to judge it by
+            continue
+        idle_h, alive = (at.timestamp() - tr.stat().st_mtime) / 3600, tr.stem in running
+        try:
+            if alive and idle_h < taskgraph.LEASE_H and datetime.fromisoformat(st[2]) - at < timedelta(hours=RENEW_H):
+                taskgraph.claim(path, tid, st[1], renew=True, at=at)
+                did.append(f"renewed {tid} for {st[1]}")
+            elif st[0] == "expired" and not alive and idle_h * 60 >= CFG["resume_idle_min"]:
+                taskgraph.finish(path, tid, "todo", st[1], at=at)
+                did.append(f"released {tid} from {st[1]}")
+        except SystemExit as exc:   # the graph changed under us (another agent took the task)
+            did.append(f"{tid}: {exc}")
+    for d in did:
+        eventlog.emit("resume", "upkeep", did=d, tasks=Path(path).resolve().as_posix())
+    return did
+
+
+def launched_today(now):
+    cut = (now - timedelta(days=1)).isoformat(timespec="seconds")
+    return sum(e.get("job") == "resume" and e.get("event") == "launched" and e.get("t", "") >= cut
+               for e in eventlog.tail(0))
 
 
 def run(paths, now=None):
     """Launches resume_cmd for the first due session across `paths` (task holders first) not launched within
-    resume_idle_min; returns its sid8 or None."""
+    resume_idle_min, while fewer than resume_max_per_day launched in the last 24 h; returns its sid8 or None."""
     now = now or datetime.now()
+    if launched_today(now) >= CFG["resume_max_per_day"]:
+        print(f"resume budget spent: {CFG['resume_max_per_day']} launches in 24 h (resume_max_per_day)", file=sys.stderr)
+        return None
     pending = sorted(((d, p) for p in paths for d in due(p, now)), key=lambda x: (not x[0][3].startswith("holds"), x[0][2]))
     for (sid8, tr, idle, why), path in pending:
         def step(last):
@@ -102,15 +137,20 @@ def run(paths, now=None):
 
 def main(argv):
     cmd = argv[0] if argv else "check"
-    paths = [Path(argv[1])] if len(argv) > 1 else graphs()
-    if cmd not in ("check", "run"):
+    if cmd not in ("check", "run") or len(argv) > 2:
         raise SystemExit(__doc__)
+    paths = [Path(argv[1])] if len(argv) > 1 else graphs()
     if cmd == "check":
         for path in paths:
             for sid8, tr, idle, why in due(path):
                 print(json.dumps({"session": sid8, "idle_min": idle, "why": why, "tasks": str(path), "transcript": str(tr)}))
-    elif not CFG["resume_cmd"]:
-        raise SystemExit("resume_cmd is empty in ~/.devstack.json: `check` only (launching agents uses quota)")
+        return
+    running = running_cmdlines()
+    for path in paths:
+        for d in upkeep(path, running):
+            print(f"{path.parent.name}: {d}")
+    if not CFG["resume_cmd"]:
+        print("resume_cmd is empty in ~/.devstack.json: claims kept up, no session launched (launching uses quota)")
     else:
         print(run(paths) or "nothing due")
 
