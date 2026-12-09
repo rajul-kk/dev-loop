@@ -53,8 +53,8 @@ creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and i
 
 ## dispatch.py
 
-`slots.py acquire` answers whoever asks first at that moment, so a heavy job that keeps retrying can lose to a stream
-of light ones. `dispatch.py` puts a queue in front: `request <job> <class> <GB> <min> <pid>` files a ticket
+Without a queue, slots go to whoever asks first at that moment, so a heavy job that keeps retrying can lose to a
+stream of light ones. `dispatch.py` puts a queue in front: `request <job> <class> <GB> <min> <pid>` files a ticket
 (`queue/<id>.json` in the slots folder) and prints its id; `wait <ticket> [--timeout-min N]` (default 60) blocks
 until the ticket gets a slot and prints the slot id, which is released with `slots.py release` as before. Each
 waiter's poll (every 30 s) runs the same decision under one lock, so no separate process is needed: tickets are
@@ -62,8 +62,11 @@ taken in request order; one refused for RAM holds back every later ticket until 
 because its class is full lets later tickets of other classes pass (later tickets of its own class still wait
 behind it). A ticket whose pid has exited is dropped; one that times out is withdrawn;
 a job that could never fit (more than RAM minus 4 GB, or an unknown class) is refused at `request`. Each grant
-logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. Jobs that call
-`slots.py acquire` directly bypass the queue.
+logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. `slots.py acquire` with a
+pid joins the queue: its first call files a ticket for that job and pid, and each call runs a pass and returns the
+slot once the ticket is granted (otherwise `queued: <position> of <n>`), so a caller polling it, like
+`with_slot.sh`, takes its turn; when the caller exits, its ticket is dropped. Without a pid it is refused while
+tickets wait. Requests in the same clock tick keep their arrival order.
 
 ## eventlog.py
 
