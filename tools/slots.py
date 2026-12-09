@@ -15,11 +15,12 @@ from stackconfig import CFG
 from stalelock import break_stale
 
 ROOT = Path(os.environ.get("SLOTS_DIR", CFG["slots_dir"]))
-LIMIT = {"light": 4, "medium": 2, "heavy": 1}
+LIMIT = {"light": 4, "medium": int(os.environ.get("SLOTS_MEDIUM_LIMIT", 2)), "heavy": 1}  # raise only with the owner's per-occasion yes; log it
 OS_RESERVE_GB = 4.0
 MARGIN_GB = float(os.environ.get("SLOTS_MARGIN_GB", 2.0))  # lower only with the owner's per-occasion yes; log it
 # free RAM a medium job needs beside a heavy one; SLOTS_MEDIUM_MIN_FREE_GB lowers it for one call when the user allows
 MEDIUM_MIN_FREE_GB = float(os.environ.get("SLOTS_MEDIUM_MIN_FREE_GB", 4.0))
+RAMP_MIN = 5  # a job this new may not have allocated its RAM yet, so free RAM still counts it as free
 
 
 class _MEM(ctypes.Structure):
@@ -151,6 +152,9 @@ def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb):
         live = holders(root)
         heavy = root / "heavy"
         total, free = mem()
+        now = datetime.now()
+        free -= sum(h["ram_gb"] for h in live
+                    if now - datetime.fromisoformat(h["start"]) < timedelta(minutes=RAMP_MIN))
         ok, why = decide(cls, float(ram_gb), live, total, free, heavy.exists())
         if not ok:
             return None, why
