@@ -51,9 +51,8 @@ Gate ids and the folder format to copy (skill `gate`), if you run gated experime
 
 ## Machine (module `jobs`)
 
-Cores, RAM, VM caps, container runtime, GPU; the detached-launch command for this OS (e.g. Windows:
-`Start-Process -WindowStyle Hidden ... bash.exe -ArgumentList '<tools>/with_slot.sh ...'`; Linux: `setsid nohup
-<tools>/with_slot.sh ... &`).
+Cores, RAM, VM caps, container runtime, GPU; the detached-launch command (any OS: `python <tools>/launch.py <dir>
+<job> <cls> <GB|auto> <min> <wait_min> <log> <cmd...>`, which prints the run id and detaches itself).
 
 ## Remote compute (module `jobs`)
 

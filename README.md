@@ -79,7 +79,7 @@ pass (fresh context where the harness allows, reading callers and tests), record
 | Add-on | For | Skill or tool |
 |---|---|---|
 | other agents | a second reviewer model, a triage agent, delegated work | `agent-threads` |
-| shared machine | RAM slots and a heavy lock so parallel jobs don't overload one laptop or kill each other; detached launches | `jobs`, `slots.py`, `with_slot.sh` |
+| shared machine | RAM slots and a heavy lock so parallel jobs don't overload one laptop or kill each other; detached launches pinned to the files they run, sized by learned peak RAM | `jobs`, `slots.py`, `launch.py` |
 | remote compute | quota-limited notebooks (manifests, dispatch order, polling) | `jobs` |
 | paced commits | a queue and scheduler that release commits at a human pace; no hand commits or pushes | `commit-queue`, `gitguard.py` |
 
@@ -119,7 +119,8 @@ Written so a coding agent can follow it; each step says how to check it worked. 
         python tools/loop.py status
         python -m pytest -q tools/test_looptools.py
 
-   `python tools/install.py --rollback <record>` undoes it exactly.
+   `python tools/install.py --rollback <record>` undoes it exactly. Then schedule `python tools/resume.py run`
+   every 15 minutes (Task Scheduler, cron or a systemd timer) so claims follow their sessions.
 4. **Third-party pieces:** the ponytail plugin through the harness's plugin system (or its `SKILL.md` path in
    `LOCAL.md`'s Tools table); `untangle-codebase` from caldoai/skills copied to `core/untangle-codebase/`
    (gitignored) with `disable-model-invocation: false`. Until then `skillcheck.py` reports it missing.
@@ -137,14 +138,14 @@ hold are also checked in code:
 |---|---|
 | no hand commits or pushes in queued repos (with `block_hand_pushes`, no hand push or new remote anywhere) | `hooks.py bash-guard` (Claude Code) and `gitguard.py` as git hooks (every harness; agent shells only) |
 | no skipping git hooks (`--no-verify`, `core.hooksPath`) | `hooks.py bash-guard` |
-| no backslash-bearing heredocs fed to interpreters (lint L15) | `hooks.py bash-guard` |
+| no heredoc whose backslashes the shell tool would change (a double backslash, or bash escapes under an unquoted delimiter) fed to an interpreter, `cat` or `tee` (lint L15) | `hooks.py bash-guard` |
 | docstrings and comments stay minimal (lint L145) | `hooks.py comment-check` after each code edit (Claude Code); the review's Comments bar |
 | memory and skills don't drift into copies; every skill is reachable from the loop | `memlint.py`, `skillcheck.py`, in the session status |
 | each loop step really ran | `receipts.py`, checked by the commit queue |
 | a session working the task graph doesn't stop while it holds a task or one is free, unless it states why (`Stopping: <reason>`) | `hooks.py stop` (Claude Code; capped by `stop_nudges`) |
 | compaction keeps the thread: a snapshot of held tasks and the last messages, and a summary told what to keep | `hooks.py pre-compact` (Claude Code) |
 | the same failing tool call isn't retried unchanged: the 3rd failure gets a change-approach warning and an incident | `hooks.py stuck` (Claude Code) |
-| a session that went idle with work left is picked up again; one parked on a job wakes when it finishes | `resume.py run` on a timer (opt-in: `resume_cmd`); `resume.py check` in the status |
+| a live session's claims are renewed and an ended one's released; a session that went idle with work left is picked up again (at most `resume_max_per_day`); one parked on a job or task wakes when it finishes | `resume.py run` on a timer (every 15 min; launching needs `resume_cmd`); `resume.py check` in the status |
 
 The guards stop honest mistakes, not a determined agent (one that sets `GIT_INDEX_FILE` gets past gitguard).
 
