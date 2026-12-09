@@ -78,8 +78,7 @@ def due(path, now=None, idle_min=None):
 
 
 def upkeep(path, running, now=None):
-    """Renews claims whose session still runs and worked within the lease; releases expired ones whose session has
-    ended and gone idle. Returns what it did."""
+    """Renews a running session's claims, releases an ended idle one's expired claims; returns what it did."""
     at, did = (now or datetime.now()).astimezone(), []
     for tid, v in taskgraph.load(path).items():
         st = taskgraph.claim_state(v, at)
@@ -108,8 +107,7 @@ def launched_today(now):
 
 
 def run(paths, now=None):
-    """Launches resume_cmd for the first due session across `paths` (task holders first) not launched within
-    resume_idle_min, while fewer than resume_max_per_day launched in the last 24 h; returns its sid8 or None."""
+    """Launches resume_cmd for the first due session not just launched, within the daily cap; returns its sid8."""
     now = now or datetime.now()
     if launched_today(now) >= CFG["resume_max_per_day"]:
         print(f"resume budget spent: {CFG['resume_max_per_day']} launches in 24 h (resume_max_per_day)", file=sys.stderr)

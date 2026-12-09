@@ -273,9 +273,11 @@ def test_lock_held_sees_another_holder(tmp_path):
     p = tmp_path / "x.lock"
     p.write_text("")
     assert loop.lock_held(p) is False
+    take = ("import msvcrt;f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)" if os.name == "nt" else
+            "import fcntl;fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)")
     holder = subprocess.Popen([sys.executable, "-c", (
-        "import msvcrt,sys,time;f=open(sys.argv[1],'a+');f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1);"
-        "print('ok',flush=True);time.sleep(30)"), str(p)], stdout=subprocess.PIPE, text=True)
+        f"import sys,time;f=open(sys.argv[1],'a+');{take};print('ok',flush=True);time.sleep(30)"), str(p)],
+        stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == "ok" and loop.lock_held(p) is True
     finally:

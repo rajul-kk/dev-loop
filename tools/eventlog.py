@@ -76,8 +76,7 @@ def ends(target, e):
 
 
 def wait(targets, timeout_min=720, poll_s=30, log=None, since=None):
-    """{target: last event} once every target's last event (at or after `since`) ends it, or those ended by the
-    timeout."""
+    """{target: last event since `since`} once every target has ended, or those ended by the timeout."""
     end = time.monotonic() + timeout_min * 60
     while True:
         last = {}
