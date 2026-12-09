@@ -935,6 +935,21 @@ def test_slot_release_records_expected_and_actual_minutes(tmp_path):
     assert not [r for r in learn.records() if r.get("job") == "g7"]                   # a crash is not a fast run
 
 
+def test_peaks_are_kept_for_failed_runs_and_the_highest_recent_one_counts():
+    assert learn.peak_gb("sim") is None
+    for gb, rc in ((1.0, 0), (6.0, 137), *[(2.0, 0)] * 5):
+        learn.peak("sim", gb, rc)
+    learn.peak("other", 9, 0)
+    assert learn.peak_gb("sim") == 2.0 and learn.peak_gb("sim", last=6) == 6.0      # the OOM run, while recent
+
+
+def test_queue_status_leaves_out_a_dead_launchers_ticket(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+    dispatch.request("gone", "light", 1, 30, int(dead.stdout), root=tmp_path, mem=lambda: (15.7, 1.0))
+    assert dispatch.waiting(tmp_path) == [] and len(dispatch._tickets(tmp_path)) == 1  # hidden before any tick
+
+
 def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
     mem = tmp_path / "mem"
     mem.mkdir()

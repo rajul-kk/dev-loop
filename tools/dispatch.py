@@ -114,7 +114,8 @@ def join(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memory_
 
 
 def waiting(root=slots.ROOT):
-    return [t for t in _tickets(root) if not t.get("sid")]
+    """Tickets still in line; one whose launcher died is left out (the next tick deletes it)."""
+    return [t for t in _tickets(root) if not t.get("sid") and slots.pid_alive(t["pid"]) is not False]
 
 
 def main(argv):

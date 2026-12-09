@@ -73,6 +73,17 @@ def timing(job, cls, expected_min, actual_min, log=None):
             "actual_min": round(float(actual_min), 1)}, log)
 
 
+def peak(job, gb, rc, log=None):
+    """A run's measured peak RAM, failed runs too: an out-of-memory run is the one that matters most."""
+    append({"kind": "peak", "job": job, "peak_gb": round(float(gb), 2), "rc": str(rc)}, log)
+
+
+def peak_gb(job, log=None, last=5):
+    """The highest peak over the job's last `last` measured runs (one name may run on bigger inputs), or None."""
+    seen = [r["peak_gb"] for r in records(log) if r.get("kind") == "peak" and r.get("job") == job]
+    return max(seen[-last:], default=None)
+
+
 def scan(events=None, log=None):
     """New incidents from the last 7 days of the event log: FAIL verdicts and failed job ends (each once)."""
     import eventlog
@@ -144,6 +155,8 @@ def summary(r):
 
 def main(argv):
     cmd = argv[0] if argv else "report"
+    if cmd in ("-h", "--help"):
+        raise SystemExit(__doc__)
     if cmd == "finding":
         print(finding(argv[1], argv[2], argv[3], argv[4] if len(argv) > 4 else None))
     elif cmd == "decide":
