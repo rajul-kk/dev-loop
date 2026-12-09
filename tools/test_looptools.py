@@ -11,6 +11,7 @@ import pytest
 
 sys.path.append(str(Path(__file__).resolve().parent))
 import codegraph  # noqa: E402
+import dispatch  # noqa: E402
 import eventlog  # noqa: E402
 import gitguard  # noqa: E402
 import hooks  # noqa: E402
@@ -139,6 +140,60 @@ def test_stale_holders_are_dropped(tmp_path):
     assert slots.holders(tmp_path) == []
 
 
+def test_queue_grants_in_request_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    me, low, high = os.getpid(), (lambda: (15.7, 5.0)), (lambda: (15.7, 12.0))
+    a, b, c = (dispatch.request(j, cls, gb, 30, me, root=tmp_path, mem=high)[0]
+               for j, cls, gb in (("a", "medium", 4), ("b", "light", 0.5), ("c", "medium", 6)))
+    assert dispatch.tick(tmp_path, low) == []                     # a is short of RAM, so b may not pass it
+    assert [t for t, _ in dispatch.tick(tmp_path, high)] == [a, b]  # c: 12 - 4.5 granted < 6 + 2 margin
+    assert [t["id"] for t in dispatch.waiting(tmp_path)] == [c]
+    assert dispatch.wait(a, root=tmp_path, mem=low) and not (tmp_path / "queue" / f"{a}.json").exists()
+    assert dispatch.wait(c, timeout_min=0, root=tmp_path, mem=low) is None and dispatch.waiting(tmp_path) == []
+    assert eventlog.state(tmp_path / "ev.jsonl")["a"]["event"] == "granted"
+
+
+def test_queue_full_class_drops_dead_and_impossible(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    me, mem = os.getpid(), (lambda: (15.7, 12.0))
+    dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+    first = dispatch.request("h1", "heavy", 2, 30, me, root=tmp_path, mem=mem)[0]
+    gone = dispatch.request("gone", "medium", 1, 30, int(dead.stdout), root=tmp_path, mem=mem)[0]
+    second = dispatch.request("h2", "heavy", 2, 30, me, root=tmp_path, mem=mem)[0]
+    light = dispatch.request("l", "light", 1, 30, me, root=tmp_path, mem=mem)[0]
+    granted = [t for t, _ in dispatch.tick(tmp_path, mem)]
+    assert granted == [first, light] and gone not in [t["id"] for t in dispatch._tickets(tmp_path)]
+    assert [t["id"] for t in dispatch.waiting(tmp_path)] == [second]  # the heavy class is full, not the RAM
+    assert dispatch.request("big", "heavy", 15, 30, me, root=tmp_path, mem=mem)[0] is None
+    assert dispatch.request("x", "huge", 1, 30, me, root=tmp_path, mem=mem)[0] is None
+
+
+def test_queue_counts_new_grants_across_waiters(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    me, mem = os.getpid(), (lambda: (15.7, 7.0))   # the OS figure stays at 7 GB until the jobs allocate
+    a, b = (dispatch.request(j, "medium", 4, 30, me, root=tmp_path, mem=mem)[0] for j in "ab")
+    assert [t for t, _ in dispatch.tick(tmp_path, mem)] == [a]
+    assert dispatch.tick(tmp_path, mem) == []      # b's own waiter: a still counts against the 7 GB
+
+
+def test_queue_keeps_order_within_a_full_class(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    me, mem = os.getpid(), (lambda: (15.7, 12.0))
+    held = [slots.acquire(f"m{i}", "medium", 1, 30, me, root=tmp_path, mem=mem)[0] for i in range(2)]
+    a, b = (dispatch.request(j, "medium", 1, 30, me, root=tmp_path, mem=mem)[0] for j in "ab")
+    real, calls = slots.holders, []
+
+    def release_after_class_check(*args, **kw):
+        out = real(*args, **kw)
+        calls.append(1)
+        if len(calls) == 2:                            # 1: inside a's acquire, 2: tick sees the class full
+            slots.release(held.pop(), root=tmp_path)   # a medium job ends before b is examined
+        return out
+    monkeypatch.setattr(slots, "holders", release_after_class_check)
+    assert dispatch.tick(tmp_path, mem) == [] and [t["id"] for t in dispatch.waiting(tmp_path)] == [a, b]
+    assert [t for t, _ in dispatch.tick(tmp_path, mem)] == [a]
+
+
 def test_os_calls_are_fast():
     t0 = time.perf_counter()
     total, free = slots.memory_gb()
@@ -211,7 +266,7 @@ def test_lock_held_sees_another_holder(tmp_path):
 @pytest.mark.parametrize("argv", [["taskgraph.py", "{tj}", "next"], ["taskgraph.py", "{tj}", "blocked"],
                                   ["taskgraph.py", "{tj}", "check"], ["eventlog.py", "state"],
                                   ["eventlog.py", "emit", "j", "e", "k=v"], ["slots.py", "status"],
-                                  ["loop.py", "status", "--tasks", "{tj}"], ["loop.py", "status", "--tasks", "{tj}", "--json"],
+                                  ["dispatch.py", "status"], ["loop.py", "status", "--tasks", "{tj}"], ["loop.py", "status", "--tasks", "{tj}", "--json"],
                                   ["codegraph.py", "{repo}", "--paths", "pkg"]])
 def test_cli_runs(argv, tmp_path, repo):
     tj = tmp_path / "tasks.json"

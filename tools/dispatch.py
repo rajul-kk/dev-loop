@@ -1,0 +1,113 @@
+"""First-come RAM queue in front of slots.py: jobs get slots in request order (behaviour: README.md).
+
+CLI: python dispatch.py status | request <job> <light|medium|heavy> <ram_gb> <expected_min> <pid>
+     | wait <ticket> [--timeout-min N]
+"""
+import json
+import sys
+import time
+import uuid
+
+import eventlog
+import slots
+
+
+def _queue(root):
+    return root / "queue"
+
+
+def _tickets(root):
+    out = []
+    for f in _queue(root).glob("*.json"):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return sorted(out, key=lambda t: (t["t"], t["id"]))
+
+
+def _write(root, t):
+    _queue(root).mkdir(parents=True, exist_ok=True)
+    (_queue(root) / f"{t['id']}.json").write_text(json.dumps(t), encoding="utf-8")
+
+
+def request(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memory_gb):
+    """Ticket id, or None and why when the job could never get a slot."""
+    if cls not in slots.LIMIT:
+        return None, f"unknown class {cls}"
+    if float(ram_gb) > mem()[0] - slots.OS_RESERVE_GB:
+        return None, f"{ram_gb} GB is more than this machine can ever reserve"
+    t = dict(id=uuid.uuid4().hex[:8], job=job, cls=cls, ram_gb=float(ram_gb), expected_min=float(expected_min),
+             pid=int(pid), t=time.time_ns())
+    with slots._Mutex(_queue(root)):
+        _write(root, t)
+    return t["id"], "queued"
+
+
+def tick(root=slots.ROOT, mem=slots.memory_gb):
+    """Grant slots in request order; a job short of RAM holds back every later one, a full class only its own."""
+    granted, full = [], set()
+    with slots._Mutex(_queue(root)):
+        for t in _tickets(root):
+            if slots.pid_alive(t["pid"]) is False:
+                (_queue(root) / f"{t['id']}.json").unlink(missing_ok=True)
+                continue
+            if t.get("sid") or t["cls"] in full:
+                continue
+            sid = slots.acquire(t["job"], t["cls"], t["ram_gb"], t["expected_min"], t["pid"], root=root, mem=mem)[0]
+            if sid:
+                _write(root, dict(t, sid=sid))
+                eventlog.emit(t["job"], "granted", slot=sid, ticket=t["id"])
+                granted.append((t["id"], sid))
+                continue
+            live = slots.holders(root)
+            if sum(h["cls"] == t["cls"] for h in live) < slots.LIMIT[t["cls"]] and not (
+                    t["cls"] == "heavy" and (root / "heavy").exists()):
+                break
+            full.add(t["cls"])  # an older ticket of this class waits, so a slot freed mid-pass stays its
+    return granted
+
+
+def wait(ticket, timeout_min=60, poll_s=30, root=slots.ROOT, mem=slots.memory_gb):
+    """Slot id once granted; None after the timeout, when the ticket is withdrawn."""
+    f = _queue(root) / f"{ticket}.json"
+    end = time.monotonic() + timeout_min * 60
+    while True:
+        tick(root, mem)
+        last = time.monotonic() >= end
+        with slots._Mutex(_queue(root)):
+            try:
+                sid = json.loads(f.read_text(encoding="utf-8")).get("sid")
+            except (OSError, ValueError):
+                return None
+            if sid or last:
+                f.unlink()
+                return sid
+        time.sleep(poll_s)
+
+
+def waiting(root=slots.ROOT):
+    return [t for t in _tickets(root) if not t.get("sid")]
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd == "status":
+        for n, t in enumerate(waiting(), 1):
+            print(f"  {n}. {t['id']} {t['cls']:6s} {t['ram_gb']:4.1f} GB  {t['job']}")
+        print(f"{len(waiting())} waiting")
+    elif cmd == "request" and len(argv) == 6:
+        tid, why = request(argv[1], argv[2], float(argv[3]), float(argv[4]), int(argv[5]))
+        print(tid or f"refused: {why}")
+        sys.exit(0 if tid else 1)
+    elif cmd == "wait" and len(argv) in (2, 4):
+        mins = float(argv[3]) if len(argv) == 4 and argv[2] == "--timeout-min" else 60
+        sid = wait(argv[1], mins)
+        print(sid or f"no slot within {mins:g} min")
+        sys.exit(0 if sid else 1)
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

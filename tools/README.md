@@ -8,6 +8,7 @@ the behaviour.
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
+| `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
 | `with_slot.sh` | run a command under a slot with a log, then log its `end` event (the caller detaches it) |
 | `eventlog.py` | append-only event log shared by jobs and sessions |
 | `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
@@ -42,12 +43,27 @@ Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` ar
 
 ## slots.py
 
-A job takes a slot of its class (light <= 4, medium <= 2, heavy <= 1 at once) and reserves its peak RAM. It starts
+A job takes a slot of its class (light <= 4, medium <= 2 unless `SLOTS_MEDIUM_LIMIT` raises it, heavy <= 1 at once) and reserves its peak RAM. It starts
 only if its class has a free slot, all reservations fit in physical RAM minus 4 GB, free RAM now is at least its
-peak plus a margin (`SLOTS_MARGIN_GB`, default 2), and, for medium, no heavy job runs while free RAM is under
+peak plus a margin (`SLOTS_MARGIN_GB`, default 2; slots taken in the last 5 minutes count against free RAM, since
+their jobs may not have allocated yet), and, for medium, no heavy job runs while free RAM is under
 `SLOTS_MEDIUM_MIN_FREE_GB` (default 4). The folder is `SLOTS_DIR` or the config's `slots_dir`. Holders are files in
 `slots/<id>.json`; one whose pid exited or that ran past twice its expected time is dropped. A heavy slot also
 creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
+
+## dispatch.py
+
+`slots.py acquire` answers whoever asks first at that moment, so a heavy job that keeps retrying can lose to a stream
+of light ones. `dispatch.py` puts a queue in front: `request <job> <class> <GB> <min> <pid>` files a ticket
+(`queue/<id>.json` in the slots folder) and prints its id; `wait <ticket> [--timeout-min N]` (default 60) blocks
+until the ticket gets a slot and prints the slot id, which is released with `slots.py release` as before. Each
+waiter's poll (every 30 s) runs the same decision under one lock, so no separate process is needed: tickets are
+taken in request order; one refused for RAM holds back every later ticket until RAM frees, and one refused only
+because its class is full lets later tickets of other classes pass (later tickets of its own class still wait
+behind it). A ticket whose pid has exited is dropped; one that times out is withdrawn;
+a job that could never fit (more than RAM minus 4 GB, or an unknown class) is refused at `request`. Each grant
+logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. Jobs that call
+`slots.py acquire` directly bypass the queue.
 
 ## eventlog.py
 
