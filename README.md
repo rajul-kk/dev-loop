@@ -44,7 +44,8 @@ tasks that have drifted apart.
    `handoff.md` if there is one (check its running jobs and next action against reality), `goals.md`, the
    `context.md` tail and `tasks.json`.
 2. **Claim the task** (`taskgraph.py <tasks.json> claim <id> <agent>:<session>`): a 4-hour lease held by that
-   session. Renew a long task and end it with `done` or `release`, or a resumed session waits for it to expire.
+   session. End it with `done` or `release`; `resume.py run` renews it while the session runs and releases it once
+   the session has ended and the lease expired.
 3. **Run the loop** below on each change, starting with `devloop`. While a job, review or owner answer is pending,
    work the next free task (`plan` lists them), one change at a time.
 4. **Long jobs** get a `context.md` and event-log line at launch, failure and finish.
