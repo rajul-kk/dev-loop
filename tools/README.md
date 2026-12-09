@@ -113,15 +113,16 @@ class, the median actual/expected time.
 
 A session is due when it claimed or ended a task in the graph, still holds one or has free agent tasks, its
 transcript (`projects/*/<session id>.jsonl` under each of `account_dirs`) has been idle `resume_idle_min` (30)
-minutes, and it is not parked. A session is parked when its last stop gave a `Stopping:` reason; it is due again once a job
+minutes, it is not parked, and no running process names its full id on its command line (a session quiet while it
+waits on a job is still alive; resuming it would start a second copy). A session is parked when its last stop gave a `Stopping:` reason; it is due again once a job
 finishes after that stop. `check` lists due sessions, as does the status block's "resume due" line. `run` launches
 `resume_cmd` for the first due session (task holders first), at most once per `resume_idle_min` per session,
 detached, in the transcript's last `cwd`, filling in `{session}` (the full id), `{prompt}` (read `handoff.md` and the
-snapshot, then carry on) and `{cwd}`. `resume_cmd` is empty by default because launching agents uses quota. To turn
-it on, set it in `~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p", "{prompt}"]`, plus the
-permission mode the owner allows for unattended runs) and run it on a timer:
-
-    schtasks /Create /SC MINUTE /MO 15 /TN devloop-resume /TR "python <tools>/resume.py run"
+snapshot, then carry on), `{cwd}` and `{account}` (the account dir the transcript is under); `resume_env` adds
+environment variables with the same fields, such as `{"CLAUDE_CONFIG_DIR": "{account}"}` so each session resumes on
+its own account. `resume_cmd` is empty by default because launching agents uses quota. To turn it on, set it in
+`~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p", "{prompt}"]`, plus the permission mode
+the owner allows for unattended runs) and run `pythonw <tools>/resume.py run` every 15 minutes from Task Scheduler.
 
 ## codegraph.py
 
