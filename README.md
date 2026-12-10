@@ -63,6 +63,8 @@ pause stops the loop starting it again. The pause is one of the owner's flags (`
 scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
 `devloop.py away [--here] [--for 3d] [reason]` and `back` are another: while away, agents in its scope take the owner
 decisions listed in `away_powers` in `~/.devstack.json` (none by default) and tag each in `decisions.md`.
+How agents use all of this (controls, claims, other agents, handoffs, services and the tick) is one skill,
+`orchestration`.
 
 **One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `away`, `back`, `flags`, `tick`, every `taskgraph.py` verb
 (`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `handoffs`, `services`, `install`, `skills`, `sessions`
@@ -93,7 +95,6 @@ pass (fresh context where the harness allows, reading callers and tests), record
 
 | Add-on | For | Skill or tool |
 |---|---|---|
-| other agents | a second reviewer model, a triage agent, delegated work | `agent-threads` |
 | shared machine | RAM slots and a heavy lock so parallel jobs don't overload one laptop or kill each other; detached launches pinned to the files they run, sized by learned peak RAM | `jobs`, `slots.py`, `launch.py` |
 | remote compute | quota-limited notebooks (manifests, dispatch order, polling) | `jobs` |
 | paced commits | a queue and scheduler that release commits at a human pace; no hand commits or pushes | `commit-queue`, `gitguard.py` |
@@ -107,8 +108,8 @@ names a missing module, drop only its mechanism and keep the step (a gate is sti
 
 | Path | What |
 |---|---|
-| `core/` | the skills every install gets: `devloop` (router, with `untangle.md` and `docs-update.md`), `review-round`, `gate`, `handoff`, `pr`, `explain` |
-| `modules/` | the add-on skills: `agent-threads`, `jobs`, `commit-queue` |
+| `core/` | the skills every install gets: `devloop` (router, with `untangle.md` and `docs-update.md`), `review-round`, `orchestration`, `gate`, `handoff`, `pr`, `explain` |
+| `modules/` | the add-on skills: `jobs`, `commit-queue` |
 | `tools/` | stdlib Python tools and their tests; what each does is in `tools/README.md` |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the harness tool for each verb the skills name. The skills never hold these values |

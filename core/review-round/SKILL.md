@@ -6,7 +6,7 @@ description: One dev-loop review round - my own /code-review (plus a lean review
 # Review round
 
 The agent registry names the second reviewer and the triage agent (`devloop.py agents for reviewer`, `for triage`);
-`agent-threads` says how to reach them.
+`orchestration` says how to reach them.
 
 ## 1. Reviews (every round: mine plus one by a model that did not write the work, or the solo pass)
 
@@ -14,7 +14,7 @@ The agent registry names the second reviewer and the triage agent (`devloop.py a
   verdict or written claim wrong, with already-decided skips listed. Name each new untracked file as a whole-file
   target (a diff review misses them) and read the coverage line before any receipt. Plus `/ponytail-review
   <paths>` on every code change; its findings are triaged like any others.
-- **Second model:** a fresh review with a full brief (`agent-threads`) every round, re-checks and claim checks too.
+- **Second model:** a fresh review with a full brief (`orchestration`) every round, re-checks and claim checks too.
 - **No second model** (the registry has no reviewer, or none answers): a separate self-review pass in fresh context where the harness allows (a
   subagent or new session given only the diff and the brief), reading callers and tests, not just the diff.
   Recorded as "self-review only", never called independent; owner decisions still wait for the owner. Wherever

@@ -18,7 +18,7 @@ the project's gate ids, the folder format to copy and any tool restrictions.
 4. **Bar: the owner's decision.** Propose a number with the reason; never set it myself. No gated run without it.
    **Delegated bars:** when the owner delegates bar-setting for a stretch of work (their words and date go in LOCAL),
    the two reviewer agents set it instead: each gets the draft, dry-run numbers and noise floor in its own brief
-   (`agent-threads`), without the other's answer or my proposed number, and returns a bar with its reason. Equal or
+   (`orchestration`), without the other's answer or my proposed number, and returns a bar with its reason. Equal or
    both within the dry run's noise floor: that bar. Otherwise the stricter one (harder to pass); never the laxer.
    A reviewer that can't answer means no bar: the gate waits for the owner. The registration quotes the delegation,
    both proposals and the rule used, and says "bar set by delegated review, not by the owner".

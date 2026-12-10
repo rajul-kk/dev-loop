@@ -126,7 +126,7 @@ a pause first as a PAUSED line.
 ## agents.py
 
 The agents this machine can hand work to, in `~/.devstack.json` under `agents`: `{"<name>": {"roles": [...],
-"channel": "<thread id or delegate tool>"}}`. Roles are the names in the `agent-threads` Roles table (`reviewer`,
+"channel": "<thread id or delegate tool>"}}`. Roles are the names in the `orchestration` Roles table (`reviewer`,
 `triage`, `writer`, `search`) or any other name a skill asks for; an agent lists them best first, so `agents.py for reviewer` names first those
 for whom reviewing comes earliest in their list. Unknown fields, a missing or empty `roles` and wrong types are
 refused with the agent's name. `devloop.py agents list|for <role>|down|up` runs it.

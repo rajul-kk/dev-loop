@@ -28,7 +28,7 @@ Gate ids and the folder format to copy (skill `gate`), if you run gated experime
 - Attribution words to grep before committing (e.g. your assistants' names).
 - Tool or licence restrictions, where outputs must live, anything else binding.
 
-## Agents (module `agent-threads`)
+## Agents (`orchestration`)
 
 The registry is `agents` in `~/.devstack.json` (`devloop.py agents list`; `tools/README.md`, agents.py): each
 agent's roles (`reviewer`, `triage`, `writer`, `search`), best first, and its channel. Here: the main agent (the only

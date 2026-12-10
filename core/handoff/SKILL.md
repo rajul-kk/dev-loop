@@ -32,4 +32,4 @@ Overwrite it; the old one is history in `context.md`. Add one `context.md` line:
 
 - Every number cites its source file; nothing from memory of the chat.
 - No secrets or tokens; no AI attribution (the file is untracked, but it may be pasted elsewhere).
-- Sending it to another thread (`agent-threads`): paste the brief plus that thread's hard limits.
+- Sending it to another thread (`orchestration`): paste the brief plus that thread's hard limits.

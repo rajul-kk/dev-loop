@@ -25,10 +25,8 @@ the one that governs a step before acting, and before reporting done check the w
    `tasks.json` (`taskgraph.py <tasks.json> next|blocked|check`) and the project files LOCAL names.
 3. Before a todo goal, grep `context.md`, `context-archive.md`, `decisions.md`, the repo and its history (and the
    commit queue, if installed) for its number and keywords; finish what exists instead of redoing it.
-4. **Claim the task** before working on it: `taskgraph.py <tasks.json> claim <id> <agent>:<first 8 chars of the
-   session id> [hours]` (two sessions are two agents). Refused: another agent holds it; pick another
-   task or review it read-only. `renew` a long task; end with `done <id> <agent-id>`, `drop` or `release`. A goal
-   with no task gets one first. Delegated work and reviews: `agent-threads`.
+4. **Claim the task** before working on it (`orchestration`: Claims). Delegated work, reviews by other agents,
+   the owner's pause and away, and background services: `orchestration`.
 5. Re-read this skill at each goal start, after compaction, and before reporting a goal done.
 
 ## Goals
@@ -69,10 +67,8 @@ the one that governs a step before acting, and before reporting done check the w
   session id (Claude Code: the transcript file name), not a thread id, or the hooks can't see them.
 - Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless
   delegated: `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or
-  quota compute beyond approved runs, deleting their files, changes to their setup. When the status block shows AWAY
-  for my scope, `flags.py can <power>` (run in the project) says which of these I may decide: I decide by my recommendation and tag the
-  `decisions.md` row with the line it prints; any other owner question goes in `handoff.md` and I work another task
-  instead of stopping for it.
+  quota compute beyond approved runs, deleting their files, changes to their setup. While the status block shows AWAY
+  for my scope, `orchestration` says which of these I may decide and where the rest go.
 
 ## The loop (every change; no step skipped or shortened; the report says which ran)
 
@@ -81,7 +77,7 @@ the one that governs a step before acting, and before reporting done check the w
 | 0 | Apply the lints that fit: `memlint.py lints --for <files the change touches>` ranks them by what the files contain; read its top ones in full, plus the architecture lints; record "Lints applied: ..." | `devloop` |
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
 | 2 | Write the code with tests under **ponytail** (below). **Comments minimal** (owner, 6 Dec 2026; lint L145): a one-line docstring (plus usage for scripts), a comment only where the code can't say why; no history, dates or review narration. `hooks.py comment-check` flags breaks after each edit: fix them before moving on. **A bug fix starts with a failing reproduction**, seen failing before and passing after; none possible: say why | `devloop` |
-| 3 | Review round. **Accept a finding only if its failure is reachable** by real callers and inputs; "a caller could pass X" for a script nobody calls that way, or a pinned record's impossible schema, is declined in one ledger line, so reviews don't grow speculative guards (owner, 5 Dec 2026). Each fixed blocker or should is recorded: `learn.py finding <repo> <blocker\|should> "<what>" <Lnn\|new>` (the lint that should have caught it, or `new`) | `review-round` (other agents: `agent-threads`) |
+| 3 | Review round. **Accept a finding only if its failure is reachable** by real callers and inputs; "a caller could pass X" for a script nobody calls that way, or a pinned record's impossible schema, is declined in one ledger line, so reviews don't grow speculative guards (owner, 5 Dec 2026). Each fixed blocker or should is recorded: `learn.py finding <repo> <blocker\|should> "<what>" <Lnn\|new>` (the lint that should have caught it, or `new`) | `review-round` (other agents: `orchestration`) |
 | 4 | Fix and untangle (mandatory; one pass per gate over the code it touched; rules in `untangle.md` beside this file) | `untangle-codebase` |
 | 5 | Learn (not done while an incident is open): for each incident in `learn.py open` (review findings, failed jobs and FAIL verdicts the status scan picked up), write or widen the lint first, then `learn.py decide <id> lint\|widened\|missed <Lnn>`, or `decide <id> none "<why>"` (a real negative result, a typo). New lints go in their topic file or the architecture lints with origin and `Predicted: ...; observed: ...`, id from `memlint.py next L\|A`; widen one before adding one. Once per gate: `learn.py report` (each lint under "make a check" gets a hook, test or script and an "Enforced by"; job estimates use its actual/expected ratios) and `memlint.py prune` (merge duplicates, `retire <id> "<why>"`) | `devloop` |
 | 6 | Docs update: every document the change makes stale is fixed in the same change (`docs-update.md` beside this file); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
