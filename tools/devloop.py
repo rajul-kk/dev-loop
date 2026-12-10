@@ -2,6 +2,7 @@
 
 CLI: python devloop.py status [--tasks <tasks.json>] [--json]
                      | pause [--scope all|project:<name>] [--for 8h] [reason] | unpause [--scope ...]
+                     | away [--scope ...] [--for 3d] [reason] | back [--scope ...]   (away_powers: flags.py can)
                      | flags list | set <name> ... | clear <name> ...   (flags.py)
                      | tick                      (start dead daemons, run due periodic services: services.py)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
@@ -27,8 +28,8 @@ def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("status", [])
     if cmd == "status":
         importlib.import_module("loop").main(["status", *args])
-    elif cmd in ("pause", "unpause"):
-        flags.main(["set" if cmd == "pause" else "clear", "pause", *args])
+    elif cmd in ("pause", "unpause", "away", "back"):
+        flags.main(["set" if cmd in ("pause", "away") else "clear", "away" if cmd in ("away", "back") else "pause", *args])
     elif cmd == "tick":
         importlib.import_module("services").main(["tick", *args])
     elif cmd in TASK_VERBS:

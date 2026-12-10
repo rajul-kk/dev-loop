@@ -139,10 +139,16 @@ def show(r):
     if isinstance(fl, dict):
         print("flags:", fl["error"])
         fl = []
-    for f in sorted(fl, key=lambda f: f["name"] != "pause"):
-        print(("PAUSED " if f["name"] == "pause" else "flag ") + flags.describe(f) + (
-              ". In that scope: finish the step in hand, write the handoff, claim nothing new, then stop."
-              if f["name"] == "pause" else ""))
+    try:
+        granted = ", ".join(flags.powers()) or "nothing"
+    except ValueError as e:
+        granted = f"nothing ({e})"
+    say = {"pause": ("PAUSED ", ". In that scope: finish the step in hand, write the handoff, claim nothing new, then stop."),
+           "away": ("AWAY ", f". In that scope I may decide: {granted} (flags.py can"
+                    " <power>, tag the decisions.md row); other owner questions go in handoff.md and I work on.")}
+    for f in sorted(fl, key=lambda f: list(say).index(f["name"]) if f["name"] in say else len(say)):
+        head, tail = say.get(f["name"], ("flag ", ""))
+        print(head + flags.describe(f) + tail)
     t = r["tasks"]
     if "error" in t:
         print("tasks:", t["error"])

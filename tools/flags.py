@@ -2,6 +2,7 @@
 
 CLI: python flags.py list | set <name> [--scope all|project:<name>|agent:<name> | --here] [--for 30m|8h|2d] [reason]
                     | clear <name> [--scope ... | --here]     (--here: the project whose tasks.json is above the cwd)
+                    | can <power> [--scope ...]               (exit 0 and the decisions.md tag if the owner is away, for all or the cwd's project, and granted it)
 """
 import argparse
 import json
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import eventlog
 import taskgraph
+from stackconfig import CFG
 
 UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 
@@ -69,6 +71,20 @@ def clear(name, scope="all"):
     eventlog.emit("owner", "cleared", flag=name, scope=scope)
 
 
+def powers():
+    """The owner decisions granted while away (`away_powers` in config); a malformed entry raises ValueError."""
+    p = CFG["away_powers"]
+    if not isinstance(p, list) or not all(isinstance(x, str) and x and x == x.strip() for x in p):
+        raise ValueError('away_powers: must be a list of power names, e.g. ["resend-review"]')
+    return p
+
+
+def can(power, scopes=("all",), now=None):
+    """The live `away` flag when the owner granted `power` for their absence, else None."""
+    f = get("away", scopes, now)
+    return f if f and power in powers() else None
+
+
 def hours(text):
     """'30m', '8h' or '2d' as hours."""
     m = re.fullmatch(r"(\d+(?:\.\d+)?)([mhd])", text or "")
@@ -89,7 +105,7 @@ def describe(f):
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="flags.py", description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=["list", "set", "clear"])
+    ap.add_argument("cmd", choices=["list", "set", "clear", "can"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("reason", nargs="*")
     where = ap.add_mutually_exclusive_group()
@@ -105,8 +121,18 @@ def main(argv):
     a.scope = a.scope or "all"
     if a.cmd == "list":
         print("\n".join(map(describe, active())) or "no flags set")
-    elif not a.name or a.cmd == "clear" and (a.reason or a.hours):
-        ap.error(f"{a.cmd} takes one flag name" + (" and no reason or --for" if a.cmd == "clear" else ""))
+    elif not a.name or a.cmd in ("clear", "can") and (a.reason or a.hours):
+        ap.error(f"{a.cmd} takes one name" + (" and no reason or --for" if a.cmd != "set" else ""))
+    elif a.cmd == "can":
+        import hooks
+        scopes = {"all", a.scope} | ({project_scope(t)} if (t := hooks.project_tasks(os.getcwd(), default=False)) else set())
+        try:
+            f = can(a.name, tuple(scopes))
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
+        if not f:
+            raise SystemExit(f"no: {a.name} is the owner's to decide (not away, or not in away_powers)")
+        print(f"yes; tag the decisions.md row: away:{a.name} (owner away since {f['t']}, {f['scope']})")
     elif a.cmd == "set":
         print(describe(set_flag(a.name, " ".join(a.reason) or "no reason given", a.scope, a.hours)))
     else:

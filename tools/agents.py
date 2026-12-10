@@ -4,6 +4,7 @@ CLI: python agents.py list | for <role> | down <name> [--for 5h] [reason] | up <
 """
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,8 @@ def registry(cfg=CFG):
         raise ValueError('agents: must be {"<name>": {"roles": [...], "channel": "..."}}')
     out = {}
     for name, e in cfg["agents"].items():
+        if not re.fullmatch(r"\w[\w.-]*", name):
+            raise ValueError(f"agents: {name!r} is not a name (letters, digits, _ . -)")
         bad = [k for k, v in e.items() if k not in FIELDS or not isinstance(v, FIELDS[k])] if isinstance(e, dict) else [e]
         if bad or not e.get("roles") or not all(isinstance(r, str) and r and r == r.strip() for r in e["roles"]):
             raise ValueError(f"agents.{name}: needs roles (names without spaces at either end); known fields {sorted(FIELDS)}; bad: {bad}")
@@ -63,6 +66,8 @@ def down(name, reason, hours=DOWN_H, now=None):
 
 def up(name):
     """Put `name` back in service before its time runs out."""
+    if name not in downs():
+        raise SystemExit(f"{name} is not down (devloop.py agents list)")
     _write(lambda doc: doc.pop(name, None))
     eventlog.emit("agents", "up", name=name)
 

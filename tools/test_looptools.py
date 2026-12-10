@@ -1280,6 +1280,48 @@ def test_a_quota_reply_takes_the_agent_out_of_service_and_its_role_fails_over(mo
     handoffs.send("r3", "b")
     handoffs.main(["mark", "r3", "failed", "one bad run"])
     assert agents.for_role("reviewer") == ["b"]
-    for argv in (["down", "zz"], ["down", "a", "--for", "0m"], ["up"], ["for"]):
+    handoffs.send("r4", "b")
+    monkeypatch.setitem(agents.CFG, "agents", {"a": {"roles": ["reviewer"]}})
+    with pytest.raises(SystemExit):
+        handoffs.mark("r4", "quota")                                              # b left the registry
+    assert handoffs.load()["r4"]["state"] == "sent"
+    for bad in ("", " a", "a b"):
+        with pytest.raises(ValueError):
+            agents.registry({"agents": {bad: {"roles": ["reviewer"]}}})
+    for argv in (["down", "zz"], ["down", "a", "--for", "0m"], ["up"], ["for"], ["up", "aa"], ["up", "--help"]):
         with pytest.raises(SystemExit):
             agents.main(argv)
+
+
+def test_away_grants_only_the_configured_powers_in_scope(graph, monkeypatch, capsys):
+    import devloop
+    import flags
+    import loop
+    monkeypatch.setitem(flags.CFG, "away_powers", ["resend-review"])
+    monkeypatch.chdir(graph.parent)
+    with pytest.raises(SystemExit):
+        flags.main(["can", "resend-review"])                                       # not away
+    devloop.main(["away", "--here", "--for", "2d", "travelling"])
+    flags.main(["can", "resend-review"])                                            # the cwd's project counts
+    assert "away:resend-review" in capsys.readouterr().out
+    for argv in (["can", "pass-bars"], ["can", "resend-review", "note"]):
+        with pytest.raises(SystemExit):
+            flags.main(argv)                                                        # not granted; extra words
+    monkeypatch.chdir(graph.parent.parent)
+    monkeypatch.setitem(flags.CFG, "tasks", "")
+    with pytest.raises(SystemExit):
+        flags.main(["can", "resend-review"])                                       # away is another project's
+    assert flags.can("resend-review", ("all", flags.project_scope(graph)), datetime.now() + timedelta(days=3)) is None
+    devloop.main(["pause", "--scope", flags.project_scope(graph)])
+    loop.show(loop.status(None))
+    out = capsys.readouterr().out
+    assert out.index("PAUSED pause") < out.index("AWAY away")                      # the pause reads first
+    devloop.main(["unpause", "--scope", flags.project_scope(graph)])
+    monkeypatch.setitem(flags.CFG, "away_powers", "resend-review")
+    with pytest.raises(SystemExit):
+        flags.main(["can", "resend-review", "--scope", flags.project_scope(graph)])
+    loop.show(loop.status(None))
+    assert "may decide: nothing (away_powers" in capsys.readouterr().out
+    monkeypatch.chdir(graph.parent)
+    devloop.main(["back", "--here"])
+    assert flags.get("away", (flags.project_scope(graph),)) is None

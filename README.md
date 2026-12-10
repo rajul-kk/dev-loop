@@ -61,8 +61,10 @@ to finish the step in hand, write the handoff, claim nothing new and stop. Runni
 still get their slots. `devloop.py unpause [--scope ...]` lifts it. Pressing Esc still interrupts one session; the
 pause stops the loop starting it again. The pause is one of the owner's flags (`flags.py`): a named state with a
 scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
+`devloop.py away [--here] [--for 3d] [reason]` and `back` are another: while away, agents in its scope take the owner
+decisions listed in `away_powers` in `~/.devstack.json` (none by default) and tag each in `decisions.md`.
 
-**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, `tick`, every `taskgraph.py` verb
+**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `away`, `back`, `flags`, `tick`, every `taskgraph.py` verb
 (`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `handoffs`, `services`, `install`, `skills`, `sessions`
 (`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
 

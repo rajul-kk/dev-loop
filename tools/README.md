@@ -121,6 +121,7 @@ a pause first as a PAUSED line.
 | Flag | Read by | Effect |
 |---|---|---|
 | `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, the status block | sessions in its scope may stop, none is resumed; running and queued jobs are not touched |
+| `away` (`devloop.py away`, `back`) | `flags.py can <power>`, the status block | the owner is away: in its scope an agent may take the owner decisions named in `away_powers` in `~/.devstack.json` (empty by default, so none), tagging each `decisions.md` row with the line `can` prints; any other owner question goes in `handoff.md` and the agent works on |
 
 ## agents.py
 
@@ -128,11 +129,11 @@ The agents this machine can hand work to, in `~/.devstack.json` under `agents`: 
 "channel": "<thread id or delegate tool>"}}`. Roles are the names in the `agent-threads` Roles table (`reviewer`,
 `triage`, `writer`, `search`) or any other name a skill asks for; an agent lists them best first, so `agents.py for reviewer` names first those
 for whom reviewing comes earliest in their list. Unknown fields, a missing or empty `roles` and wrong types are
-refused with the agent's name. `devloop.py agents list|for <role>` runs it.
+refused with the agent's name. `devloop.py agents list|for <role>|down|up` runs it.
 
 An agent that is out of quota or failing is marked down for a while (`agents.py down <name> [--for 5h] [reason]`,
 5 hours by default, or `up <name>` to undo it), in `agents-state.json` beside the event log; `handoffs mark <id>
-quota` does this for the handoff's agent, and so does `mark <id> failed --for <time>`. `for <role>` leaves a down agent out, so the next agent of that role
+quota` does this for the handoff's agent, and so does `mark <id> failed --for <duration>` (`30m`, `5h`, `1d`). `for <role>` leaves a down agent out, so the next agent of that role
 takes over, and lists it in parentheses; the status block shows each down agent until its time runs out.
 
 ## handoffs.py

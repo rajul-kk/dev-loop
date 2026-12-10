@@ -75,17 +75,23 @@ def mark(hid, st, note="", now=None, hours=None):
     if hours and st not in ("quota", "failed"):
         raise SystemExit(f"--for only applies to quota or failed, not {st}")
 
+    goes_down = st == "quota" or hours
+    agent = []
+
     def change(doc):
         if hid not in doc:
             raise SystemExit(f"no handoff {hid}")
         allowed = NEXT.get(doc[hid]["state"], ())
         if st not in allowed:
             raise SystemExit(f"handoff {hid} is {doc[hid]['state']}: it can become {', '.join(allowed) or 'nothing'}")
+        if goes_down and doc[hid]["agent"] not in agents.registry():
+            raise SystemExit(f"agent {doc[hid]['agent']} is no longer in the registry: restore it, or mark without quota/--for")
+        agent.append(doc[hid]["agent"])
         doc[hid].update(state=st, updated=_now(now), note=note or doc[hid]["note"])
     _write(change)
     eventlog.emit("handoffs", st, id=hid)     # not on handoff-<id>: that job's last event must stay the recipient's end
-    if st == "quota" or hours:
-        agents.down(load()[hid]["agent"], note or f"{st} on handoff {hid}", hours or agents.DOWN_H, now)
+    if goes_down:
+        agents.down(agent[0], note or f"{st} on handoff {hid}", hours or agents.DOWN_H, now)
 
 
 def pending(now=None):

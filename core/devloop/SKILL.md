@@ -69,7 +69,10 @@ the one that governs a step before acting, and before reporting done check the w
   session id (Claude Code: the transcript file name), not a thread id, or the hooks can't see them.
 - Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless
   delegated: `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or
-  quota compute beyond approved runs, deleting their files, changes to their setup.
+  quota compute beyond approved runs, deleting their files, changes to their setup. When the status block shows AWAY
+  for my scope, `flags.py can <power>` (run in the project) says which of these I may decide: I decide by my recommendation and tag the
+  `decisions.md` row with the line it prints; any other owner question goes in `handoff.md` and I work another task
+  instead of stopping for it.
 
 ## The loop (every change; no step skipped or shortened; the report says which ran)
 
