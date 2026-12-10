@@ -130,6 +130,11 @@ The agents this machine can hand work to, in `~/.devstack.json` under `agents`: 
 for whom reviewing comes earliest in their list. Unknown fields, a missing or empty `roles` and wrong types are
 refused with the agent's name. `devloop.py agents list|for <role>` runs it.
 
+An agent that is out of quota or failing is marked down for a while (`agents.py down <name> [--for 5h] [reason]`,
+5 hours by default, or `up <name>` to undo it), in `agents-state.json` beside the event log; `handoffs mark <id>
+quota` does this for the handoff's agent, and so does `mark <id> failed --for <time>`. `for <role>` leaves a down agent out, so the next agent of that role
+takes over, and lists it in parentheses; the status block shows each down agent until its time runs out.
+
 ## handoffs.py
 
 Every review, triage or piece of work sent to another agent, in `handoffs.json` beside the event log (written

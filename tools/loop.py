@@ -10,6 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import agents  # noqa: E402
 import dispatch  # noqa: E402
 import eventlog  # noqa: E402
 import flags  # noqa: E402
@@ -98,7 +99,8 @@ SECTIONS = [("flags", lambda a: flags.active()), ("tasks", lambda a: tasks_secti
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
             ("resume", lambda a: resume_section()), ("services", lambda a: sorted(services.view().items())),
-            ("handoffs", lambda a: sorted(handoffs.pending().items()))]
+            ("handoffs", lambda a: sorted(handoffs.pending().items())),
+            ("agents", lambda a: sorted(agents.downs().items()))]
 
 
 def resume_section():
@@ -177,6 +179,10 @@ def show(r):
     if ho:
         print("handoffs:", ho["error"] if isinstance(ho, dict) else ", ".join(
             f"{h} {s.upper() if s == 'expired' else s}" for h, s in ho) + " (devloop.py handoffs list)")
+    ag = r.get("agents", [])
+    if ag:
+        print("agents down:", ag["error"] if isinstance(ag, dict) else ", ".join(
+            f"{n} until {d['until']} ({d['reason'][:60]})" for n, d in ag))
     sv = r.get("services", [])
     if sv:
         print("services:", sv["error"] if isinstance(sv, dict) else ", ".join(f"{n} {s}" for n, s in sv))

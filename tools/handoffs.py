@@ -1,7 +1,7 @@
 """Handoff ledger: every review, triage or piece of work sent to another agent, until it comes back or is flagged (README.md).
 
 CLI: python handoffs.py send <id> <agent> [--kind review|triage|work] [--task <id>] [--due 45m] [note]
-                      | mark <id> replied|triaged|quota|failed [note] | list [--all] | wait <id> [...]
+                      | mark <id> replied|triaged|quota|failed [--for 5h] [note] | list [--all] | wait <id> [...]
 """
 import argparse
 import json
@@ -70,7 +70,11 @@ def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None):
     return end_line(hid)
 
 
-def mark(hid, st, note="", now=None):
+def mark(hid, st, note="", now=None, hours=None):
+    """Record the next state; `quota`, or `failed` with `hours`, also takes the agent out of service (agents.py)."""
+    if hours and st not in ("quota", "failed"):
+        raise SystemExit(f"--for only applies to quota or failed, not {st}")
+
     def change(doc):
         if hid not in doc:
             raise SystemExit(f"no handoff {hid}")
@@ -80,6 +84,8 @@ def mark(hid, st, note="", now=None):
         doc[hid].update(state=st, updated=_now(now), note=note or doc[hid]["note"])
     _write(change)
     eventlog.emit("handoffs", st, id=hid)     # not on handoff-<id>: that job's last event must stay the recipient's end
+    if st == "quota" or hours:
+        agents.down(load()[hid]["agent"], note or f"{st} on handoff {hid}", hours or agents.DOWN_H, now)
 
 
 def pending(now=None):
@@ -121,6 +127,8 @@ def main(argv):
     elif cmd == "mark":
         p.add_argument("id")
         p.add_argument("state")
+        p.add_argument("--for", dest="hours", type=flags.hours,
+                       help=f"quota or failed: how long the agent is out of service (30m, 5h, 1d; quota {agents.DOWN_H}h by default)")
         p.add_argument("note", nargs="*")
     elif cmd == "list":
         p.add_argument("--all", action="store_true")
@@ -133,7 +141,7 @@ def main(argv):
         if cmd == "send":
             print(send(a.id, a.agent, a.kind, a.task, a.due, " ".join(a.note)))
         elif cmd == "mark":
-            mark(a.id, a.state, " ".join(a.note))
+            mark(a.id, a.state, " ".join(a.note), hours=a.hours)
         elif cmd == "list":
             for hid, h in load().items():
                 if a.all or h["state"] in OPEN:

@@ -1253,3 +1253,33 @@ def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_statu
             handoffs.main(argv)
     handoffs.main(["list"])
     assert "o7-review: expired | rev review" in capsys.readouterr().out
+
+
+def test_a_quota_reply_takes_the_agent_out_of_service_and_its_role_fails_over(monkeypatch):
+    import agents
+    import handoffs
+    import loop
+    monkeypatch.setitem(agents.CFG, "agents", {"a": {"roles": ["reviewer"]}, "b": {"roles": ["triage", "reviewer"]}})
+    t0 = datetime(2026, 12, 10, 12, 0)
+    assert agents.for_role("reviewer", now=t0) == ["a", "b"]
+    handoffs.send("r1", "a", now=t0)
+    handoffs.mark("r1", "quota", "limit resets 17:00", now=t0, hours=5)
+    assert agents.for_role("reviewer", now=t0 + timedelta(hours=4)) == ["b"]
+    assert agents.for_role("reviewer", now=t0 + timedelta(hours=5)) == ["a", "b"]
+    assert agents.downs(t0)["a"]["reason"] == "limit resets 17:00"
+    agents.main(["down", "b", "--for", "30m", "HTTP", "400"])
+    assert loop.status(None)["agents"][0][0] == "b"
+    assert agents.for_role("triage") == []
+    agents.main(["up", "b"])
+    assert agents.for_role("triage") == ["b"]
+    handoffs.send("r2", "a")
+    with pytest.raises(SystemExit):
+        handoffs.main(["mark", "r2", "replied", "--for", "1h"])
+    handoffs.main(["mark", "r2", "failed", "--for", "1h", "HTTP 400 every turn"])
+    assert agents.for_role("reviewer") == ["b"]
+    handoffs.send("r3", "b")
+    handoffs.main(["mark", "r3", "failed", "one bad run"])
+    assert agents.for_role("reviewer") == ["b"]
+    for argv in (["down", "zz"], ["down", "a", "--for", "0m"], ["up"], ["for"]):
+        with pytest.raises(SystemExit):
+            agents.main(argv)
