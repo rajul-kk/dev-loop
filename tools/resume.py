@@ -12,6 +12,7 @@ from pathlib import Path
 import eventlog
 import flags
 import hooks
+import launch
 import taskgraph
 from stackconfig import CFG
 
@@ -129,9 +130,7 @@ def run(paths, now=None):
         cmd = [a.format(**fill) for a in CFG["resume_cmd"]]
         env = dict(os.environ, **{k: v.format(**fill) for k, v in CFG["resume_env"].items()})
         log = open(LAUNCHED.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8")
-        spawn = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-        subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, creationflags=spawn,
-                         start_new_session=sys.platform != "win32")
+        launch.spawn(cmd, cwd=cwd, out=log, env=env)
         eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why)
         return sid8
     return None

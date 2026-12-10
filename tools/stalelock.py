@@ -1,4 +1,4 @@
-"""Break a lock left by a crashed holder without deleting one a live holder just took."""
+"""Lock helpers: break a lock left by a crashed holder without deleting one a live holder just took; OS file locks."""
 import os
 import time
 from pathlib import Path
@@ -26,3 +26,31 @@ def break_stale(lock, max_age_s):
         return False
     (grab.rmdir if grab.is_dir() else grab.unlink)()
     return True
+
+
+def try_lock(path):
+    """Open and exclusively lock `path`; the handle (kept by the caller) holds the lock. None if another holds it."""
+    fh = open(path, "a+")  # noqa: SIM115
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def lock_held(path):
+    """True if another process holds an exclusive lock on `path` (taken and dropped at once if free)."""
+    if not Path(path).exists():
+        return False
+    fh = try_lock(path)
+    if fh is None:
+        return True
+    fh.close()
+    return False

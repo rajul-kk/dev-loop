@@ -8,6 +8,7 @@ the behaviour.
 | `devloop.py` | one command for the rest: `status`, the owner's `pause`/`unpause`, the task-graph verbs on the `tasks.json` above the cwd, and the other tools by name |
 | `flags.py` | the owner's flags: named states with a scope and expiry (pause, and the ones built on it) |
 | `agents.py` | the agent registry: each agent's roles, best first, and its channel |
+| `services.py` | the daemons and periodic commands this machine keeps running, and `tick`, which starts and runs them |
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
@@ -128,6 +129,32 @@ The agents this machine can hand work to, in `~/.devstack.json` under `agents`: 
 for whom reviewing comes earliest in their list. Unknown fields, a missing or empty `roles` and wrong types are
 refused with the agent's name. `devloop.py agents list|for <role>` runs it.
 
+## services.py
+
+What this machine keeps running, in `~/.devstack.json` under `services`, each `{"start": [argv], "cwd": "..."}` plus
+either `"lock"` (a daemon: alive while some process holds an OS lock on that file) with an optional `"marker"` (a
+file the daemon keeps while it should run, so a stop by the owner, who deletes it, reads as `stopped`, not `down`), or
+`"every_min"` (a periodic command). `~` is expanded in every path and argument; a relative `lock` or `marker` is
+under `cwd`, as the daemon sees it. A daemon must take its own lock, so a second start exits at once; a periodic
+command is run to completion, with `every_min` as its time limit. Output goes to `service-<name>.log` beside the event
+log. For example:
+
+    "services": {
+      "commit-timer": {"start": ["pythonw", "timer.py"], "cwd": "~/.commit_schedule",
+                       "lock": "timer.lock", "marker": "TIMER_RUNNING"},
+      "resume": {"start": ["pythonw", "<tools>/resume.py", "run"], "every_min": 15}}
+
+`devloop.py tick` is the one command the OS schedules (every 15 minutes, or as often as the shortest `every_min`): it
+starts each daemon that is `down` (lock free, marker present or none set), then runs each periodic command that is
+`due` (its last run started at least 0.9 x `every_min` ago, so a 15-minute command runs at every 15-minute tick),
+recording the start of each run in `services.json` beside the event log; each start, run (with its exit code) and
+error is a `services` event, and one service's error never stops the others. A second tick while one runs exits at
+once. `services list` shows each state (alive, down, stopped, due, ran <time>), as does the status block; `services
+start <name>` starts one now, even a stopped daemon, and `services start` starts everything that is down or due; both
+refuse while a tick runs. A daemon with a marker that has never run reads as `stopped`: start it
+once with `services start <name>`. Names other than letters, digits, `_`, `.` and `-`, unknown fields, empty paths or arguments, a missing `start`, both or neither of
+`lock` and `every_min`, `every_min` not a positive number, and `marker` without `lock` are refused.
+
 ## receipts.py
 
 A receipt is an event-log line with `job: "receipt"`, `event: <step>`, `repo` and `blobs: {path: git blob hash}`
@@ -184,8 +211,9 @@ most once per `resume_idle_min` per session and at most `resume_max_per_day` (6)
 snapshot, then carry on), `{cwd}` and `{account}` (the account dir the transcript is under); `resume_env` adds
 environment variables with the same fields, such as `{"CLAUDE_CONFIG_DIR": "{account}"}` so each session resumes on
 its own account. A session whose project, or everything, is paused is not launched; its claims are still kept. `resume_cmd` is empty by default because launching agents uses quota; `run` then only keeps the
-claims. Run `resume.py run` every 15 minutes either way: on Windows a Task Scheduler task running
-`pythonw <tools>/resume.py run`, elsewhere a cron line `*/15 * * * * python3 <tools>/resume.py run`. To resume
+claims. Run `resume.py run` every 15 minutes either way: as a periodic service (`services.py`), or on its own, on
+Windows a Task Scheduler task running `pythonw <tools>/resume.py run`, elsewhere a cron line
+`*/15 * * * * python3 <tools>/resume.py run`. To resume
 sessions too, set `resume_cmd` in `~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p",
 "{prompt}"]`, plus the permission mode the owner allows for unattended runs).
 

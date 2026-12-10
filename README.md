@@ -62,8 +62,8 @@ still get their slots. `devloop.py unpause [--scope ...]` lifts it. Pressing Esc
 pause stops the loop starting it again. The pause is one of the owner's flags (`flags.py`): a named state with a
 scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
 
-**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, every `taskgraph.py` verb
-(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `install`, `skills`, `sessions`
+**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, `tick`, every `taskgraph.py` verb
+(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `services`, `install`, `skills`, `sessions`
 (`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
 
 ## The loop
@@ -132,8 +132,10 @@ Written so a coding agent can follow it; each step says how to check it worked. 
         python tools/devloop.py status
         python -m pytest -q tools/test_looptools.py
 
-   `python tools/install.py --rollback <record>` undoes it exactly. Then schedule `python tools/resume.py run`
-   every 15 minutes (Task Scheduler, cron or a systemd timer) so claims follow their sessions.
+   `python tools/install.py --rollback <record>` undoes it exactly. Then schedule `python tools/devloop.py tick`
+   every 15 minutes (Task Scheduler, cron or a systemd timer) and list your daemons and periodic commands, such as
+   `resume.py run` every 15 minutes so claims follow their sessions, under `services` (`tools/README.md`,
+   services.py); or schedule `resume.py run` itself.
 4. **Third-party pieces:** the ponytail plugin through the harness's plugin system (or its `SKILL.md` path in
    `LOCAL.md`'s Tools table); `untangle-codebase` from caldoai/skills copied to `core/untangle-codebase/`
    (gitignored) with `disable-model-invocation: false`. Until then `skillcheck.py` reports it missing.
@@ -158,7 +160,8 @@ hold are also checked in code:
 | a session working the task graph doesn't stop while it holds a task or one is free, unless it states why (`Stopping: <reason>`) | `hooks.py stop` (Claude Code; capped by `stop_nudges`) |
 | compaction keeps the thread: a snapshot of held tasks and the last messages, and a summary told what to keep | `hooks.py pre-compact` (Claude Code) |
 | the same failing tool call isn't retried unchanged: the 3rd failure gets a change-approach warning and an incident | `hooks.py stuck` (Claude Code) |
-| a live session's claims are renewed and an ended one's released; a session that went idle with work left is picked up again (at most `resume_max_per_day`); one parked on a job or task wakes when it finishes | `resume.py run` on a timer (every 15 min; launching needs `resume_cmd`); `resume.py check` in the status |
+| a live session's claims are renewed and an ended one's released; a session that went idle with work left is picked up again (at most `resume_max_per_day`); one parked on a job or task wakes when it finishes | `resume.py run` every 15 min, as a service under `devloop.py tick` or on its own timer (launching needs `resume_cmd`); `resume.py check` in the status |
+| a daemon that crashed or was lost in a reboot is started again; one the owner stopped (its marker file gone) is left alone; periodic commands run when due | `devloop.py tick` (`services.py`), scheduled once by the OS; `services` in the status |
 
 The guards stop honest mistakes, not a determined agent (one that sets `GIT_INDEX_FILE` gets past gitguard).
 

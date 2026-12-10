@@ -18,8 +18,8 @@ the one that governs a step before acting, and before reporting done check the w
 
 ## Session or goal start
 
-1. Read the status block. After a reboot, restart the schedulers and relaunch dead jobs (`commit-queue`, `jobs`,
-   whichever are installed); log it in `context.md`.
+1. Read the status block. After a reboot, `devloop.py tick` restarts what `services` lists; restart any other
+   scheduler and relaunch dead jobs (`commit-queue`, `jobs`, whichever are installed); log it in `context.md`.
 2. Resuming: read `handoff.md` first if it exists (`handoff`) and check its jobs, files and next action against
    reality; the records below win where they disagree. Then `goals.md`, `ambitions.md`, the `context.md` tail,
    `tasks.json` (`taskgraph.py <tasks.json> next|blocked|check`) and the project files LOCAL names.

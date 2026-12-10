@@ -15,32 +15,14 @@ import eventlog  # noqa: E402
 import flags  # noqa: E402
 from stackconfig import CFG  # noqa: E402
 import memlint  # noqa: E402
+import services  # noqa: E402
 import skillcheck
 import slots  # noqa: E402
+from stalelock import lock_held  # noqa: E402
 import taskgraph  # noqa: E402
 
 TASKS = CFG["tasks"]
 SCHED = Path(os.environ.get("COMMIT_SCHEDULE", CFG["commit_schedule"]))
-
-
-def lock_held(path):
-    """True if another process holds an exclusive lock on `path` (taken and dropped at once if free)."""
-    if not Path(path).exists():
-        return False
-    with open(path, "a+") as fh:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            return True
-    return False
 
 
 def tasks_section(path):
@@ -114,7 +96,7 @@ SECTIONS = [("flags", lambda a: flags.active()), ("tasks", lambda a: tasks_secti
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
-            ("resume", lambda a: resume_section())]
+            ("resume", lambda a: resume_section()), ("services", lambda a: services.view())]
 
 
 def resume_section():
@@ -189,6 +171,9 @@ def show(r):
     if "watches" in r:
         w = r["watches"]
         print("watches:", w["error"] if isinstance(w, dict) else ", ".join(f"{x['id']} {x['state']}" for x in w) or "none")
+    sv = r.get("services", {})
+    if sv:
+        print("services:", sv["error"] if "error" in sv else ", ".join(f"{n} {s}" for n, s in sv.items()))
     mm = r["memory"]
     print("memory:", mm["error"] if isinstance(mm, dict) else f"{len(mm)} problems (python memlint.py)" if mm else "ok")
     sk = r.get("skills", [])

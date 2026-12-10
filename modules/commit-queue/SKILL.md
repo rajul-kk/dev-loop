@@ -37,7 +37,9 @@ Notes stay untracked or gitignored: goals.md, ambitions.md, context.md, handoff.
   by hand; a branch whose base has unpushed commits on a public repo needs the owner's yes.
 - Health: the status block shows the timer alive or NOT RUNNING and each folder's progress; check the push scheduler
   process before relying on it.
-- **Restart** (after a reboot or new timer code): delete `TIMER_RUNNING`, wait until `timer.lock` is free (up to
+- **Restart:** with the timer in `services` (`lock` timer.lock, `marker` TIMER_RUNNING; `tools/README.md`),
+  `devloop.py tick` starts it again after a crash or reboot and leaves it stopped once `TIMER_RUNNING` is deleted.
+  After new timer code, or without that entry: delete `TIMER_RUNNING`, wait until `timer.lock` is free (up to
   60 s), start `pythonw timer.py` in the queue folder; the push scheduler likewise (its `RUNNING` file survives
   reboots). Log it in `context.md`.
 - Commit times are real; never backdate.

@@ -269,17 +269,17 @@ def test_status_leaves_out_commit_queue_sections_without_the_module(monkeypatch,
 
 
 def test_lock_held_sees_another_holder(tmp_path):
-    import loop
+    from stalelock import lock_held
     p = tmp_path / "x.lock"
     p.write_text("")
-    assert loop.lock_held(p) is False
+    assert lock_held(p) is False
     take = ("import msvcrt;f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)" if os.name == "nt" else
             "import fcntl;fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)")
     holder = subprocess.Popen([sys.executable, "-c", (
         f"import sys,time;f=open(sys.argv[1],'a+');{take};print('ok',flush=True);time.sleep(30)"), str(p)],
         stdout=subprocess.PIPE, text=True)
     try:
-        assert holder.stdout.readline().strip() == "ok" and loop.lock_held(p) is True
+        assert holder.stdout.readline().strip() == "ok" and lock_held(p) is True
     finally:
         holder.kill()
 
@@ -1159,3 +1159,58 @@ def test_agent_registry_orders_by_role_rank_and_rejects_bad_entries():
             agents.registry({"agents": {"z": bad}})
     with pytest.raises(ValueError):
         agents.registry({"agents": [cfg["agents"]["a"]]})
+
+
+def test_services_tick_restarts_a_crashed_daemon_not_a_stopped_one_and_runs_due_periodic(tmp_path, monkeypatch):
+    import services
+    from stalelock import try_lock
+    lock, marker, out = tmp_path / "d.lock", tmp_path / "RUNNING", tmp_path / "ran.txt"
+    started = []
+    monkeypatch.setattr(services.launch, "spawn", lambda cmd, **k: started.append((cmd, k["cwd"])))
+    write = [sys.executable, "-c", f"open(r'{out}', 'a').write('x'); print('said')"]
+    monkeypatch.setitem(services.CFG, "services", {"p": {"start": write, "every_min": 15},
+                                                   "d": {"start": ["daemon"], "cwd": str(tmp_path), "lock": "d.lock",
+                                                         "marker": "RUNNING"}})
+    held = try_lock(lock)
+    marker.write_text("")
+    assert services.view()["d"] == "alive" and services.tick() == ["p"] and started == [] and out.read_text() == "x"
+    assert "said" in (tmp_path / "service-p.log").read_text()
+    held.close()
+    assert services.state("d", services.CFG["services"]["d"]) == "down"
+    now = datetime.now()
+    assert services.tick(now) == ["d"] and started == [(["daemon"], tmp_path)] and out.read_text() == "x"
+    marker.unlink()
+    assert services.view(now)["d"] == "stopped" and services.tick(now + timedelta(minutes=15)) == ["p"]
+    assert started == [(["daemon"], tmp_path)] and out.read_text() == "xx"
+    assert services.tick(now + timedelta(minutes=20)) == []
+    tick_lock = try_lock(tmp_path / "tick.lock")
+    assert services.tick(now + timedelta(hours=1)) is None
+    with pytest.raises(SystemExit, match="tick is running"):
+        services.start(["d"])
+    tick_lock.close()
+    services.start(["d"])
+    assert started[-1] == (["daemon"], tmp_path)
+    monkeypatch.setitem(services.CFG["services"], "bad", {"start": ["false"], "every_min": 1})
+    monkeypatch.setattr(services, "_start", lambda n, s, now=None: 1 / 0 if n == "bad" else None)
+    assert services.tick(now + timedelta(hours=2)) == ["p"]
+    assert any(e.get("name") == "bad" and e["event"] == "error" for e in eventlog.tail(5))
+
+
+def test_services_registry_refuses_bad_entries(monkeypatch):
+    import services
+    for bad in ({"start": ["x"]}, {"start": ["x"], "lock": "l", "every_min": 5}, {"start": "x", "every_min": 5},
+                {"start": ["x"], "marker": "m", "every_min": 5}, {"start": ["x"], "every_min": 0}, {"start": [], "lock": "l"},
+                {"start": ["x"], "lock": "l", "evry_min": 1}, ["x"], {"start": ["x"], "lock": "l", "marker": ""},
+                {"start": [""], "every_min": 5}, {"start": ["x"], "every_min": True}, {"start": ["x"], "every_min": float("nan")}):
+        with pytest.raises(ValueError):
+            services.registry({"services": {"z": bad}})
+    with pytest.raises(ValueError, match="name"):
+        services.registry({"services": {"a/b": {"start": ["x"], "every_min": 5}}})
+    with pytest.raises(SystemExit):
+        services.main(["tick", "--help"])
+    monkeypatch.setitem(services.CFG, "services", {"z": {"start": ["x"]}})
+    with pytest.raises(SystemExit, match="services.z"):
+        services.main(["list"])
+    monkeypatch.setattr(eventlog, "LOG", eventlog.LOG.parent / "new" / "events.jsonl")
+    monkeypatch.setitem(services.CFG, "services", {})
+    assert services.tick() == []

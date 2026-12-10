@@ -92,9 +92,9 @@ def main(argv):
     return 0
 
 
-def spawn(cmd):
-    """Start the worker so it outlives this shell and the agent's tool call."""
-    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+def spawn(cmd, cwd=None, out=subprocess.DEVNULL, env=None):
+    """Start `cmd` so it outlives this shell and the agent's tool call."""
+    kw = dict(stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True, cwd=cwd, env=env)
     if os.name != "nt":
         return subprocess.Popen(cmd, start_new_session=True, **kw)
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
