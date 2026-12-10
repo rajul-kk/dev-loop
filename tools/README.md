@@ -8,6 +8,7 @@ the behaviour.
 | `devloop.py` | one command for the rest: `status`, the owner's `pause`/`unpause`, the task-graph verbs on the `tasks.json` above the cwd, and the other tools by name |
 | `flags.py` | the owner's flags: named states with a scope and expiry (pause, and the ones built on it) |
 | `agents.py` | the agent registry: each agent's roles, best first, and its channel |
+| `handoffs.py` | the ledger of reviews, triage and work sent to other agents, until each is triaged or flagged |
 | `services.py` | the daemons and periodic commands this machine keeps running, and `tick`, which starts and runs them |
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
@@ -128,6 +129,19 @@ The agents this machine can hand work to, in `~/.devstack.json` under `agents`: 
 `triage`, `writer`, `search`) or any other name a skill asks for; an agent lists them best first, so `agents.py for reviewer` names first those
 for whom reviewing comes earliest in their list. Unknown fields, a missing or empty `roles` and wrong types are
 refused with the agent's name. `devloop.py agents list|for <role>` runs it.
+
+## handoffs.py
+
+Every review, triage or piece of work sent to another agent, in `handoffs.json` beside the event log (written
+atomically under a lock). The sender records each state; the recipient only runs the line `send` printed
+(`eventlog.py emit handoff-<id> end findings=N`), which wakes a `wait`. States: `sent`, then `replied` (back, not
+yet triaged), `quota` or `failed`; `replied`, then `triaged` or `failed`; each with a note, and `mark` refuses any
+other step; a `sent` one past its due time (`--due`, 45 minutes by
+default) reads as `expired`, computed when read, so nothing has to run to expire it. `send` refuses an agent missing
+from the registry, an id with characters other than letters, digits, `_`, `.` and `-`, and an id still sent or
+replied. `wait <id> ...` returns at once for one already marked, and otherwise when each has an end
+event since it was sent, or when the last falls due. `list` shows the open ones (`--all`: every one); the status block lists them,
+an expired one as EXPIRED.
 
 ## services.py
 

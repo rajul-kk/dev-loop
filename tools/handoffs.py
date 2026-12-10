@@ -1,0 +1,149 @@
+"""Handoff ledger: every review, triage or piece of work sent to another agent, until it comes back or is flagged (README.md).
+
+CLI: python handoffs.py send <id> <agent> [--kind review|triage|work] [--task <id>] [--due 45m] [note]
+                      | mark <id> replied|triaged|quota|failed [note] | list [--all] | wait <id> [...]
+"""
+import argparse
+import json
+import re
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import agents
+import eventlog
+import flags
+import taskgraph
+
+OPEN = ("sent", "replied")      # replied: back, not yet triaged
+NEXT = {"sent": ("replied", "quota", "failed"), "replied": ("triaged", "failed")}
+
+
+def path():
+    return Path(eventlog.LOG).with_name("handoffs.json")
+
+
+def load():
+    try:
+        return json.loads(path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def _write(change):
+    path().parent.mkdir(parents=True, exist_ok=True)
+    with taskgraph.locked(path()):
+        doc = load()
+        change(doc)
+        taskgraph.write_atomic(path(), json.dumps(doc, indent=1))
+
+
+def _now(now):
+    return (now or datetime.now()).isoformat(timespec="seconds")
+
+
+def state(h, now=None):
+    """Its recorded state, or `expired` once a sent handoff reaches its due time with no reply."""
+    return "expired" if h["state"] == "sent" and h["due"] <= _now(now) else h["state"]
+
+
+def end_line(hid):
+    """The line a brief ends with, so the recipient's finish wakes the sender."""
+    return f"python {Path(__file__).resolve().parent.as_posix()}/eventlog.py emit handoff-{hid} end findings=N"
+
+
+def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None):
+    if not re.fullmatch(r"\w[\w.-]*", hid):
+        raise SystemExit(f"handoff id {hid!r}: letters, digits, _, . and - only")
+    if agent not in agents.registry():
+        raise SystemExit(f"no agent {agent} in the registry (devloop.py agents list)")
+    now = now or datetime.now()
+    h = {"agent": agent, "kind": kind, "task": task, "note": note, "state": "sent", "sent": _now(now),
+         "due": _now(now + timedelta(minutes=due_min))}
+
+    def add(doc):
+        if hid in doc and doc[hid]["state"] in OPEN:
+            raise SystemExit(f"handoff {hid} is still {doc[hid]['state']}; mark it first or use a new id")
+        doc[hid] = h
+    _write(add)
+    eventlog.emit(f"handoff-{hid}", "sent", agent=agent, kind=kind)
+    return end_line(hid)
+
+
+def mark(hid, st, note="", now=None):
+    def change(doc):
+        if hid not in doc:
+            raise SystemExit(f"no handoff {hid}")
+        allowed = NEXT.get(doc[hid]["state"], ())
+        if st not in allowed:
+            raise SystemExit(f"handoff {hid} is {doc[hid]['state']}: it can become {', '.join(allowed) or 'nothing'}")
+        doc[hid].update(state=st, updated=_now(now), note=note or doc[hid]["note"])
+    _write(change)
+    eventlog.emit("handoffs", st, id=hid)     # not on handoff-<id>: that job's last event must stay the recipient's end
+
+
+def pending(now=None):
+    """{id: state} for handoffs not ended: sent, replied (to triage) or expired."""
+    return {hid: state(h, now) for hid, h in load().items() if h["state"] in OPEN}
+
+
+def wait(ids, now=None):
+    """Block until each sent handoff's recipient ends it or its due time passes; one line per handoff."""
+    doc = load()
+    missing = [i for i in ids if i not in doc]
+    if missing:
+        raise SystemExit(f"no handoff {', '.join(missing)}")
+    sent = list(dict.fromkeys(i for i in ids if doc[i]["state"] == "sent"))
+    done = {}
+    if sent:
+        now = now or datetime.now()
+        left = max((datetime.fromisoformat(doc[i]["due"]) - now).total_seconds() / 60 for i in sent)
+        done = eventlog.wait([f"handoff-{i}" for i in sent], timeout_min=max(left, 0),
+                             since=min(doc[i]["sent"] for i in sent))
+    doc = load()
+    return "\n".join(f"{i}: {'end' if f'handoff-{i}' in done else state(doc[i])}" for i in ids)
+
+
+def minutes(text):
+    return flags.hours(text) * 60
+
+
+def main(argv):
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    p = argparse.ArgumentParser(prog=f"handoffs.py {cmd}", description=__doc__.splitlines()[0])
+    if cmd == "send":
+        p.add_argument("id")
+        p.add_argument("agent")
+        p.add_argument("--kind", choices=("review", "triage", "work"), default="review")
+        p.add_argument("--task")
+        p.add_argument("--due", type=minutes, default=45, help="30m, 2h, 1d")
+        p.add_argument("note", nargs="*")
+    elif cmd == "mark":
+        p.add_argument("id")
+        p.add_argument("state")
+        p.add_argument("note", nargs="*")
+    elif cmd == "list":
+        p.add_argument("--all", action="store_true")
+    elif cmd == "wait":
+        p.add_argument("ids", nargs="+")
+    else:
+        raise SystemExit(__doc__)
+    a = p.parse_intermixed_args(rest)
+    try:
+        if cmd == "send":
+            print(send(a.id, a.agent, a.kind, a.task, a.due, " ".join(a.note)))
+        elif cmd == "mark":
+            mark(a.id, a.state, " ".join(a.note))
+        elif cmd == "list":
+            for hid, h in load().items():
+                if a.all or h["state"] in OPEN:
+                    print(f"{hid}: {state(h)} | {h['agent']} {h['kind']}{' ' + h['task'] if h['task'] else ''} | "
+                          f"sent {h['sent']}, due {h['due']}{' | ' + h['note'] if h['note'] else ''}")
+        else:
+            print(wait(a.ids))
+    except ValueError as e:
+        raise SystemExit(str(e))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1214,3 +1214,42 @@ def test_services_registry_refuses_bad_entries(monkeypatch):
     monkeypatch.setattr(eventlog, "LOG", eventlog.LOG.parent / "new" / "events.jsonl")
     monkeypatch.setitem(services.CFG, "services", {})
     assert services.tick() == []
+
+
+def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_status(monkeypatch, capsys):
+    import handoffs
+    import loop
+    monkeypatch.setitem(handoffs.agents.CFG, "agents", {"rev": {"roles": ["reviewer"]}})
+    t0 = datetime(2026, 12, 10, 12, 0)
+    line = handoffs.send("o7-review", "rev", task="o7", due_min=45, now=t0)
+    assert line.endswith("eventlog.py emit handoff-o7-review end findings=N")
+    with pytest.raises(SystemExit, match="still sent"):
+        handoffs.send("o7-review", "rev", now=t0)
+    with pytest.raises(SystemExit, match="no agent"):
+        handoffs.send("x", "other")
+    assert handoffs.pending(t0 + timedelta(minutes=44)) == {"o7-review": "sent"}
+    assert handoffs.pending(t0 + timedelta(minutes=45)) == {"o7-review": "expired"}
+    eventlog.emit("handoff-o7-review", "end", findings=3)
+    assert handoffs.wait(["o7-review", "o7-review"], now=t0) == "o7-review: end\no7-review: end"
+    handoffs.mark("o7-review", "replied")
+    assert handoffs.wait(["o7-review"]) == "o7-review: replied"
+    assert eventlog.state()["handoff-o7-review"]["event"] == "end"
+    assert handoffs.pending(t0 + timedelta(hours=2)) == {"o7-review": "replied"}
+    r = loop.status(None)
+    assert r["handoffs"] == [("o7-review", "replied")]
+    with pytest.raises(SystemExit, match="can become triaged, failed"):
+        handoffs.mark("o7-review", "quota")
+    handoffs.mark("o7-review", "triaged", "3 fixed")
+    assert handoffs.pending() == {} and handoffs.load()["o7-review"]["note"] == "3 fixed"
+    with pytest.raises(SystemExit, match="can become nothing"):
+        handoffs.mark("o7-review", "replied")
+    handoffs.main(["send", "o7-review", "rev", "--task", "o7", "--due", "30m", "check", "the", "diff"])
+    assert handoffs.load()["o7-review"]["note"] == "check the diff"
+    handoffs.mark("o7-review", "failed", "HTTP 400")
+    handoffs.send("o7-review", "rev", now=t0)
+    for argv in (["mark", "o7-review", "done"], ["mark", "nope", "replied"], ["send", "a", "rev", "--due", "0m"],
+                 ["wait", "nope"], ["send", "o2 review", "rev"], ["send", "", "rev"], ["nope"]):
+        with pytest.raises(SystemExit):
+            handoffs.main(argv)
+    handoffs.main(["list"])
+    assert "o7-review: expired | rev review" in capsys.readouterr().out

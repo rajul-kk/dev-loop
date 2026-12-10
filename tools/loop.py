@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 import dispatch  # noqa: E402
 import eventlog  # noqa: E402
 import flags  # noqa: E402
+import handoffs  # noqa: E402
 from stackconfig import CFG  # noqa: E402
 import memlint  # noqa: E402
 import services  # noqa: E402
@@ -96,7 +97,8 @@ SECTIONS = [("flags", lambda a: flags.active()), ("tasks", lambda a: tasks_secti
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
-            ("resume", lambda a: resume_section()), ("services", lambda a: services.view())]
+            ("resume", lambda a: resume_section()), ("services", lambda a: sorted(services.view().items())),
+            ("handoffs", lambda a: sorted(handoffs.pending().items()))]
 
 
 def resume_section():
@@ -171,9 +173,13 @@ def show(r):
     if "watches" in r:
         w = r["watches"]
         print("watches:", w["error"] if isinstance(w, dict) else ", ".join(f"{x['id']} {x['state']}" for x in w) or "none")
-    sv = r.get("services", {})
+    ho = r.get("handoffs", [])
+    if ho:
+        print("handoffs:", ho["error"] if isinstance(ho, dict) else ", ".join(
+            f"{h} {s.upper() if s == 'expired' else s}" for h, s in ho) + " (devloop.py handoffs list)")
+    sv = r.get("services", [])
     if sv:
-        print("services:", sv["error"] if "error" in sv else ", ".join(f"{n} {s}" for n, s in sv.items()))
+        print("services:", sv["error"] if isinstance(sv, dict) else ", ".join(f"{n} {s}" for n, s in sv))
     mm = r["memory"]
     print("memory:", mm["error"] if isinstance(mm, dict) else f"{len(mm)} problems (python memlint.py)" if mm else "ok")
     sk = r.get("skills", [])

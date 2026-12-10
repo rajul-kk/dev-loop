@@ -63,7 +63,7 @@ pause stops the loop starting it again. The pause is one of the owner's flags (`
 scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
 
 **One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, `tick`, every `taskgraph.py` verb
-(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `services`, `install`, `skills`, `sessions`
+(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `handoffs`, `services`, `install`, `skills`, `sessions`
 (`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
 
 ## The loop
@@ -161,6 +161,7 @@ hold are also checked in code:
 | compaction keeps the thread: a snapshot of held tasks and the last messages, and a summary told what to keep | `hooks.py pre-compact` (Claude Code) |
 | the same failing tool call isn't retried unchanged: the 3rd failure gets a change-approach warning and an incident | `hooks.py stuck` (Claude Code) |
 | a live session's claims are renewed and an ended one's released; a session that went idle with work left is picked up again (at most `resume_max_per_day`); one parked on a job or task wakes when it finishes | `resume.py run` every 15 min, as a service under `devloop.py tick` or on its own timer (launching needs `resume_cmd`); `resume.py check` in the status |
+| every review, triage or work sent to another agent is on record until triaged; one with no reply by its due time shows as EXPIRED | `handoffs.py` (`devloop.py handoffs send|mark|wait|list`); `handoffs` in the status |
 | a daemon that crashed or was lost in a reboot is started again; one the owner stopped (its marker file gone) is left alone; periodic commands run when due | `devloop.py tick` (`services.py`), scheduled once by the OS; `services` in the status |
 
 The guards stop honest mistakes, not a determined agent (one that sets `GIT_INDEX_FILE` gets past gitguard).
