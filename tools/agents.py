@@ -75,7 +75,7 @@ def up(name):
 def for_role(role, cfg=CFG, now=None):
     """Agents in service that can take `role`, those listing it earlier in their roles first, then config order."""
     reg, out = registry(cfg), downs(now)
-    return sorted((n for n, e in reg.items() if role in e["roles"] and n not in out),
+    return sorted((n for n, e in reg.items() if role in e["roles"] and n not in out and not flags.get("pause", ("all",), now, n)),
                   key=lambda n: reg[n]["roles"].index(role))
 
 
@@ -92,8 +92,11 @@ def run(argv):
     if cmd == "for" and len(rest) == 1:
         out = downs()
         print("\n".join(for_role(rest[0])) or f"no agent in service takes {rest[0]}")
-        for n in (n for n, e in registry().items() if rest[0] in e["roles"] and n in out):
-            print(f"({n} down until {out[n]['until']}: {out[n]['reason']})")
+        for n in (n for n, e in registry().items() if rest[0] in e["roles"]):
+            if n in out:
+                print(f"({n} down until {out[n]['until']}: {out[n]['reason']})")
+            elif p := flags.get("pause", ("all",), agent=n):
+                print(f"({n} paused: {flags.describe(p)})")
     elif cmd == "list" and not rest:
         out = downs()
         for n, e in registry().items():

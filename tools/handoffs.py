@@ -5,6 +5,7 @@ CLI: python handoffs.py send <id> <agent> [--kind review|triage|work] [--task <i
 """
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
@@ -52,13 +53,15 @@ def end_line(hid):
     return f"python {Path(__file__).resolve().parent.as_posix()}/eventlog.py emit handoff-{hid} end findings=N"
 
 
-def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None):
+def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None, graph=None):
     if not re.fullmatch(r"\w[\w.-]*", hid):
         raise SystemExit(f"handoff id {hid!r}: letters, digits, _, . and - only")
     if agent not in agents.registry():
         raise SystemExit(f"no agent {agent} in the registry (devloop.py agents list)")
+    if pause := flags.get("pause", ("all",), now, agent):
+        raise SystemExit(f"{agent} is paused by the owner ({flags.describe(pause)})")
     now = now or datetime.now()
-    h = {"agent": agent, "kind": kind, "task": task, "note": note, "state": "sent", "sent": _now(now),
+    h = {"agent": agent, "kind": kind, "task": task, "graph": graph and Path(graph).resolve().as_posix(), "note": note, "state": "sent", "sent": _now(now),
          "due": _now(now + timedelta(minutes=due_min))}
 
     def add(doc):
@@ -145,7 +148,11 @@ def main(argv):
     a = p.parse_intermixed_args(rest)
     try:
         if cmd == "send":
-            print(send(a.id, a.agent, a.kind, a.task, a.due, " ".join(a.note)))
+            import hooks
+            graph = a.task and hooks.project_tasks(os.getcwd())
+            if a.task and not graph:
+                raise SystemExit(f"--task {a.task}: no tasks.json above this folder and none set as tasks in ~/.devstack.json")
+            print(send(a.id, a.agent, a.kind, a.task, a.due, " ".join(a.note), graph=graph))
         elif cmd == "mark":
             mark(a.id, a.state, " ".join(a.note), hours=a.hours)
         elif cmd == "list":

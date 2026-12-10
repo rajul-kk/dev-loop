@@ -60,7 +60,7 @@ those sessions stop, `resume.py` launches none of them (it still keeps claims), 
 to finish the step in hand, write the handoff, claim nothing new and stop. Running jobs carry on and queued jobs
 still get their slots. `devloop.py unpause [--scope ...]` lifts it. Pressing Esc still interrupts one session; the
 pause stops the loop starting it again. The pause is one of the owner's flags (`flags.py`): a named state with a
-scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
+scope (`all`, `project:<name>`, `agent:<id or name>`), a reason and an optional expiry, which other tools read the same way.
 `devloop.py away [--here] [--for 3d] [reason]` and `back` are another: while away, agents in its scope take the owner
 decisions listed in `away_powers` in `~/.devstack.json` (none by default) and tag each in `decisions.md`.
 How agents use all of this (controls, claims, other agents, handoffs, services and the tick) is one skill,

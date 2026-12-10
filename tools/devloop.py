@@ -1,10 +1,11 @@
 """One command for the loop tools.
 
 CLI: python devloop.py status [--tasks <tasks.json>] [--json]
-                     | pause [--scope all|project:<name>] [--for 8h] [reason] | unpause [--scope ...]
+                     | pause [--scope all|project:<name>|agent:<x>] [--for 8h] [reason] | unpause [--scope ...]
                      | away [--scope ...] [--for 3d] [reason] | back [--scope ...]   (away_powers: flags.py can)
                      | flags list | set <name> ... | clear <name> ...   (flags.py)
                      | tick                      (start dead daemons, run due periodic services: services.py)
+                     | ps [--json]               (one table: sessions, claims, agents, handoffs, jobs, services: ps.py)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
                      | <tool> [args]             (tools: agents, handoffs, services, install, skills, sessions, events, learn, slots, queue,
                                                   launch, receipts)
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flags  # noqa: E402
 import hooks  # noqa: E402
 
-TOOLS = {"flags": "flags", "agents": "agents", "handoffs": "handoffs", "services": "services", "install": "install", "skills": "skillcheck", "sessions": "resume", "events": "eventlog", "learn": "learn",
+TOOLS = {"ps": "ps", "flags": "flags", "agents": "agents", "handoffs": "handoffs", "services": "services", "install": "install", "skills": "skillcheck", "sessions": "resume", "events": "eventlog", "learn": "learn",
          "slots": "slots", "queue": "dispatch", "launch": "launch", "receipts": "receipts"}
 TASK_VERBS = {"next", "blocked", "check", "claims", "plan", "claim", "renew", "release", "done", "drop", "start",
               "ambitions", "ambition", "retire", "serve", "goals"}

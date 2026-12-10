@@ -214,6 +214,16 @@ def work_left(tasks, sid8):
     return held, free, f"{sorted(claims)}|{sorted(ended)}"
 
 
+def session_pause(path, sid8):
+    """The owner's pause covering this session: all, its project, or any agent id it claims as in the graph."""
+    import flags
+    import taskgraph
+    tasks = taskgraph.load(path)
+    ids = {s[1] for v in tasks.values() if (s := taskgraph.claim_state(v))} | {v.get("ended_by") for v in tasks.values()}
+    mine = sorted(a for a in ids if a and a.endswith(":" + sid8)) or [sid8]
+    return next((f for a in mine if (f := flags.get("pause", ("all", flags.project_scope(path)), agent=a))), None)
+
+
 def snapshot_path(tasks_path, sid8):
     return tasks_path.parent / f"handoff-auto-{sid8}.md"
 
@@ -228,7 +238,6 @@ def age(path):
 def stop(event, path=None):
     """Sends a session that worked the task graph back to work while it holds a task or agent tasks are free."""
     import eventlog
-    import flags
     cap = CFG["stop_nudges"]
     path, sid8, left = graph_session(event, path)
     if not cap or not left or not (left[0] or left[1]):
@@ -236,7 +245,7 @@ def stop(event, path=None):
     if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
         eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
         return None
-    if flags.get("pause", ("all", flags.project_scope(path))):
+    if session_pause(path, sid8):
         eventlog.emit("stop-guard", "paused", session=sid8)
         return None
     if event.get("background_tasks"):    # Claude Code wakes the session when one exits (eventlog.py wait)

@@ -116,7 +116,7 @@ def run(paths, now=None):
         return None
     pending = sorted(((d, p) for p in paths for d in due(p, now)), key=lambda x: (not x[0][3].startswith("holds"), x[0][2]))
     for (sid8, tr, idle, why), path in pending:
-        if pause := flags.get("pause", ("all", flags.project_scope(path))):
+        if pause := hooks.session_pause(path, sid8):
             print(f"{sid8} not launched: paused by the owner ({flags.describe(pause)})", file=sys.stderr)
             continue
         def step(last):

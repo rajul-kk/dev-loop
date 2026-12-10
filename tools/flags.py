@@ -1,6 +1,6 @@
 """Owner flags: a named state with a scope, a reason and an optional expiry, read by hooks and tools (README.md).
 
-CLI: python flags.py list | set <name> [--scope all|project:<name>|agent:<name> | --here] [--for 30m|8h|2d] [reason]
+CLI: python flags.py list | set <name> [--scope all|project:<name>|agent:<id, name or session> | --here] [--for 30m|8h|2d] [reason]
                     | clear <name> [--scope ... | --here]     (--here: the project whose tasks.json is above the cwd)
                     | can <power> [--scope ...]               (exit 0 and the decisions.md tag if the owner is away, for all or the cwd's project, and granted it)
 """
@@ -44,9 +44,11 @@ def active(now=None):
     return [f for f in _load().values() if not f.get("until") or f["until"] > now]
 
 
-def get(name, scopes=("all",), now=None):
-    """The first live flag `name` set for any of `scopes`, else None."""
-    return next((f for f in active(now) if f["name"] == name and f["scope"] in scopes), None)
+def get(name, scopes=("all",), now=None, agent=None):
+    """The first live flag `name` for any of `scopes`, or an `agent:<x>` one naming `agent`'s id or either part."""
+    ids = {agent, *agent.split(":")} if agent else set()
+    return next((f for f in active(now) if f["name"] == name and (
+        f["scope"] in scopes or f["scope"].startswith("agent:") and f["scope"][6:] in ids)), None)
 
 
 def _write(change):
@@ -119,6 +121,8 @@ def main(argv):
             ap.error("--here: no tasks.json above this folder")
         a.scope = project_scope(tasks)
     a.scope = a.scope or "all"
+    if a.cmd == "set" and a.name == "away" and a.scope.startswith("agent:"):
+        ap.error("away is for all or a project: an agent has no owner questions of its own")
     if a.cmd == "list":
         print("\n".join(map(describe, active())) or "no flags set")
     elif not a.name or a.cmd in ("clear", "can") and (a.reason or a.hours):

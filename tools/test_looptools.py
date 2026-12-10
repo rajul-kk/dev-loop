@@ -1100,6 +1100,42 @@ def test_owner_pause_lets_sessions_stop_and_resume_launch_nothing(graph, tmp_pat
     assert [e["event"] for e in eventlog.tail(0) if e["job"] == "owner"] == ["set", "cleared"] * 2
 
 
+def test_an_agent_scoped_pause_stops_that_session_or_registry_agent_only(graph, monkeypatch, capsys):
+    import agents
+    import devloop
+    import handoffs
+    import resume
+    ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
+    monkeypatch.setitem(agents.CFG, "agents", {"rev": {"roles": ["reviewer"]}, "rev2": {"roles": ["reviewer"]}})
+    monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent"])
+    monkeypatch.setattr(resume, "due", lambda p, now=None: [("abcd1234", None, 45, "holds a")])
+    for scope in ("agent:opus", "agent:abcd1234", "agent:opus:abcd1234"):
+        devloop.main(["pause", "--scope", scope])
+        assert hooks.stop(ev) is None and resume.run([graph]) is None
+        devloop.main(["unpause", "--scope", scope])
+    devloop.main(["pause", "--scope", "agent:other"])
+    assert hooks.stop(ev)["decision"] == "block"
+    taskgraph.claim(graph, "b", "other:abcd1234")                                   # the same session, a second name
+    assert hooks.stop(ev) is None and resume.run([graph]) is None
+    devloop.main(["unpause", "--scope", "agent:other"])
+    devloop.main(["pause", "--scope", "agent:rev", "its", "quota", "is", "for", "the", "release"])
+    assert agents.for_role("reviewer") == ["rev2"]
+    agents.main(["for", "reviewer"])
+    assert "(rev paused: pause (agent:rev)" in capsys.readouterr().out
+    devloop.main(["pause", "--scope", "project:proj"])
+    assert agents.for_role("reviewer") == ["rev2"]                                  # a project pause is not an agent's
+    devloop.main(["pause"])
+    assert agents.for_role("reviewer") == []
+    with pytest.raises(SystemExit, match="paused by the owner"):
+        handoffs.send("r2", "rev2")
+    devloop.main(["unpause"])
+    with pytest.raises(SystemExit, match="paused by the owner"):
+        handoffs.send("r1", "rev")
+    with pytest.raises(SystemExit):
+        devloop.main(["away", "--scope", "agent:rev"])
+    assert "away is for all or a project" in capsys.readouterr().err
+
+
 def test_flags_are_scoped_expire_and_fail_closed(graph, monkeypatch):
     import flags
     import resume
@@ -1244,6 +1280,10 @@ def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_statu
     with pytest.raises(SystemExit, match="can become nothing"):
         handoffs.mark("o7-review", "replied")
     handoffs.main(["send", "o7-review", "rev", "--task", "o7", "--due", "30m", "check", "the", "diff"])
+    assert handoffs.load()["o7-review"]["graph"].endswith("/tasks.json")                # the graph above the cwd
+    monkeypatch.setattr(hooks, "project_tasks", lambda cwd, default=True: None)
+    with pytest.raises(SystemExit, match="no tasks.json above"):
+        handoffs.main(["send", "o7-other", "rev", "--task", "o7"])
     assert handoffs.load()["o7-review"]["note"] == "check the diff"
     handoffs.mark("o7-review", "failed", "HTTP 400")
     handoffs.mark("o7-review", "replied")                                   # the reply came after all
@@ -1327,3 +1367,43 @@ def test_away_grants_only_the_configured_powers_in_scope(graph, monkeypatch, cap
     monkeypatch.chdir(graph.parent)
     devloop.main(["back", "--here"])
     assert flags.get("away", (flags.project_scope(graph),)) is None
+
+
+def test_ps_joins_sessions_agents_handoffs_jobs_and_services_without_writing(graph, tmp_path, monkeypatch, capsys):
+    import agents
+    import devloop
+    import handoffs
+    import ps
+    import resume
+    import services
+    taskgraph.claim(graph, "b", "rev:thread12")                                    # a delegated claim
+    tr = tmp_path / "abcd1234-0000.jsonl"
+    tr.write_text("", encoding="utf-8")
+    monkeypatch.setattr(resume, "graphs", lambda now=None: [graph])
+    monkeypatch.setattr(resume, "transcript", lambda sid8: tr if sid8 == "abcd1234" else None)
+    monkeypatch.setattr(resume, "running_cmdlines", lambda: "claude --resume abcd1234-0000")
+    monkeypatch.setitem(agents.CFG, "agents", {"rev": {"roles": ["reviewer"], "channel": "thread 12"}})
+    handoffs.send("a-review", "rev", task="a", graph=graph)
+    handoffs.send("other-review", "rev", task="a", graph=tmp_path / "elsewhere" / "tasks.json")
+    devloop.main(["pause", "--scope", "agent:rev"])
+    monkeypatch.setattr(slots, "ROOT", tmp_path / "slots-root")
+    stale = slots.ROOT / "slots" / "s1.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(json.dumps({"id": "s1", "job": "j", "cls": "medium", "ram_gb": 2, "expected_min": 1,
+                                 "pid": None, "start": "2026-01-01T00:00:00"}), encoding="utf-8")
+    monkeypatch.setattr(services, "view", lambda now=None: 1 / 0)
+    rows = {(r[0], r[1]): r for r in ps.rows()}
+    assert rows["session", "opus:abcd1234"][2:] == ("proj", "running", "holds a; waits on a-review")
+    assert rows["claim", "rev:thread12"][3:] == ("no session here PAUSED", "holds b")
+    assert rows["agent", "rev"][3:] == ("in service PAUSED", "reviewer via thread 12; has a-review, other-review")
+    assert rows["handoff", "a-review"][3:] == ("sent", "rev review for a")
+    assert rows["job", "j"][3] == "overdue" and stale.exists()                     # shown, not cleaned up
+    assert rows["error", "services"][3:] == ("error", "ZeroDivisionError: division by zero")
+    handoffs.path().write_text("{", encoding="utf-8")
+    rows = {(r[0], r[1]): r for r in ps.rows()}
+    assert rows["error", "handoffs"][3] == "error" and ("session", "opus:abcd1234") in rows
+    capsys.readouterr()
+    devloop.main(["ps"])
+    assert capsys.readouterr().out.startswith("KIND ")
+    with pytest.raises(SystemExit):
+        devloop.main(["ps", "--nope"])

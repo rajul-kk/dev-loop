@@ -92,8 +92,8 @@ class _Mutex:
             pass
 
 
-def holders(root=ROOT, now=None):
-    """Live holders; stale ones are deleted."""
+def holders(root=ROOT, now=None, prune=True):
+    """Live holders; stale ones are deleted, or with prune=False kept and marked `stale`."""
     now = now or datetime.now()
     out = []
     for f in (root / "slots").glob("*.json"):
@@ -105,6 +105,9 @@ def holders(root=ROOT, now=None):
             print(f"slots: skipping unreadable holder {f.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue
         if pid_alive(h.get("pid")) is False or too_old:
+            if not prune:
+                out.append({**h, "stale": "overdue" if too_old else "process gone"})
+                continue
             try:
                 f.unlink()
             except FileNotFoundError:

@@ -11,6 +11,7 @@ the behaviour.
 | `handoffs.py` | the ledger of reviews, triage and work sent to other agents, until each is triaged or flagged |
 | `services.py` | the daemons and periodic commands this machine keeps running, and `tick`, which starts and runs them |
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
+| `ps.py` | one table of what runs: sessions and their claims, agents, open handoffs, jobs in slots, services |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
 | `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
@@ -109,18 +110,38 @@ task marked done or dropped, in any graph). `--since <local ISO time>` ignores e
 launches. Run it as a background command and Claude Code wakes the session when it exits. `launch.py` and
 `with_slot.sh` log `end rc=<code>` themselves, so a slot job needs no one watching.
 
+## ps.py
+
+`devloop.py ps [--json]`: one row per thing that runs, across every project `resume.py` finds (the config's
+`tasks.json`, each one claimed in the event log, each one a recent session worked in). Columns: kind, id, project,
+state, detail.
+
+| Kind | Rows | State |
+|---|---|---|
+| `session` | each agent id holding claims, with a transcript here | `running` (its id is in a running command line), or `idle <n> min` since its transcript last changed; `PAUSED` when a pause covers it |
+| `claim` | claims whose holder has no session here (a delegated thread, another machine) | `no session here` |
+| `agent` | each registry agent; detail: roles, channel, its open handoffs | `in service` or `down until <t>`; `PAUSED` |
+| `handoff` | each one sent or replied | `sent`, `expired`, `replied` |
+| `job` | each slot holder | `running`, or `overdue` / `process gone` for a stale one, shown, not removed |
+| `service` | each entry in `services` | as `services list` |
+
+A session row names the open handoffs sent for tasks it holds in that graph ("waits on"). It only reads: stale slot holders are left for
+`slots.py` to clear, and one broken source gives one `error` row without hiding the others.
+
 ## flags.py
 
 The owner's standing instructions as data: each flag has a name, a scope (`all`, `project:<folder holding the
-tasks.json>`, `agent:<name>`), a reason, the time set and an optional expiry (`--for 30m|8h|2d`); `--here` names the project whose `tasks.json` is above the current folder. They live in
+tasks.json>`, `agent:<x>`), a reason, the time set and an optional expiry (`--for 30m|8h|2d`); `--here` names the project whose `tasks.json` is above the current folder. They live in
 `flags.json` beside the event log (not in the log, which rotates), written atomically under a lock; each set and
 clear is also an `owner` event. Expiry is checked wherever a flag is read, so nothing has to run to end one. A
 damaged file reads as a pause of everything until the owner clears it. `loop.py status` lists every live flag,
-a pause first as a PAUSED line.
+a pause first as a PAUSED line. `agent:<x>` covers an agent id `<name>:<session>` when `<x>` is the whole id or
+either part, and a registry agent of that name; `away` takes no agent scope (an agent has no owner questions of
+its own).
 
 | Flag | Read by | Effect |
 |---|---|---|
-| `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, the status block | sessions in its scope may stop, none is resumed; running and queued jobs are not touched |
+| `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, `agents.py for`, `handoffs.py send`, `ps.py`, the status block | sessions in its scope may stop, none is resumed; a registry agent paused by name or by a pause of `all` gets no new handoff and `for <role>` skips it (a project pause leaves agents alone); running and queued jobs are not touched |
 | `away` (`devloop.py away`, `back`) | `flags.py can <power>`, the status block | the owner is away: in its scope an agent may take the owner decisions named in `away_powers` in `~/.devstack.json` (empty by default, so none), tagging each `decisions.md` row with the line `can` prints; any other owner question goes in `handoff.md` and the agent works on |
 
 ## agents.py
@@ -139,7 +160,8 @@ takes over, and lists it in parentheses; the status block shows each down agent 
 ## handoffs.py
 
 Every review, triage or piece of work sent to another agent, in `handoffs.json` beside the event log (written
-atomically under a lock). The sender records each state; the recipient only runs the line `send` printed
+atomically under a lock); one sent `--task <id>` also records the `tasks.json` above the cwd (or the config's `tasks`; refused with neither), so `ps` ties it to
+that project's task. The sender records each state; the recipient only runs the line `send` printed
 (`eventlog.py emit handoff-<id> end findings=N`), which wakes a `wait`. States: `sent`, then `replied` (back, not
 yet triaged), `quota` or `failed`; `replied`, then `triaged` or `failed`; `failed`, then `replied` (a late reply); each with a note, and `mark` refuses any
 other step; a `sent` one past its due time (`--due`, 45 minutes by

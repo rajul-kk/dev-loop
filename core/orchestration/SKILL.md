@@ -16,7 +16,7 @@ never in a skill or in code.
 | event log (`eventlog.py`) | wake-ups: a job ended, a handoff ended, a flag changed | never the record of a fact; it rotates |
 | state files beside the log | `flags.json`, `agents-state.json`, `handoffs.json`, `services.json`; claims live in each `tasks.json` | locked JSON, written atomically; expiry is computed when read |
 | registries in `~/.devstack.json` | `agents`, `services`, `away_powers` | owner-edited, checked at every level; a change is the owner's setup change |
-| views | the status block (`devloop.py status`), each tool's `list` | change nothing they show; the status block's upkeep records new incidents for `learn.py` and clears dead slot holders |
+| views | the status block (`devloop.py status`), `devloop.py ps` (one row per session, claim, agent, handoff, job, service), each tool's `list` | change nothing they show; the status block's upkeep records new incidents for `learn.py` and clears dead slot holders |
 | one tick | `devloop.py tick`, run by the OS every 15 minutes (or the shortest `every_min`) | starts what is down and runs what is due; nothing else needs a scheduler |
 
 ## The owner's controls
@@ -25,9 +25,13 @@ Owner-only: I never set, clear or extend these unless the owner asks in this ses
 
 | Command | Effect on me in its scope |
 |---|---|
-| `pause [--here \| --scope project:<name>] [--for 8h] [reason]`, `unpause` | Status shows PAUSED: finish the step in hand, write the handoff, claim nothing new, stop. The Stop hook lets me stop and `resume.py` launches nothing; jobs carry on |
+| `pause [--here \| --scope project:<name> \| agent:<x>] [--for 8h] [reason]`, `unpause` | Status shows PAUSED: finish the step in hand, write the handoff, claim nothing new, stop. The Stop hook lets me stop and `resume.py` launches nothing; jobs carry on |
 | `away [--here \| --scope ...] [--for 3d] [reason]`, `back` | Status shows AWAY and the granted powers. For an owner decision, `flags.py can <power>` (run in the project): yes, I decide by my recommendation and tag the `decisions.md` row with the line it prints; no, the question goes in `handoff.md` and I work another task |
 | `flags set\|clear <name> ...` | any other standing instruction a tool reads the same way |
+
+`agent:<x>` pauses by agent: one session by its id (`<name>:<session>`, as `ps` shows) or its session part, every
+session claiming as `<name>` by the name alone, or a registry agent, which then gets no new handoff and is skipped by `agents for` (as is every agent while `all` is
+paused). `away` has no agent scope.
 
 The powers granted while away are `away_powers` in `~/.devstack.json` (none by default). What they are is the
 owner's call; never add one.
