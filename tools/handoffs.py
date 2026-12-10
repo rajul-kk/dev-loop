@@ -16,7 +16,7 @@ import flags
 import taskgraph
 
 OPEN = ("sent", "replied")      # replied: back, not yet triaged
-NEXT = {"sent": ("replied", "quota", "failed"), "replied": ("triaged", "failed")}
+NEXT = {"sent": ("replied", "quota", "failed"), "replied": ("triaged", "failed"), "failed": ("replied",)}
 
 
 def path():

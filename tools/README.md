@@ -141,7 +141,7 @@ takes over, and lists it in parentheses; the status block shows each down agent 
 Every review, triage or piece of work sent to another agent, in `handoffs.json` beside the event log (written
 atomically under a lock). The sender records each state; the recipient only runs the line `send` printed
 (`eventlog.py emit handoff-<id> end findings=N`), which wakes a `wait`. States: `sent`, then `replied` (back, not
-yet triaged), `quota` or `failed`; `replied`, then `triaged` or `failed`; each with a note, and `mark` refuses any
+yet triaged), `quota` or `failed`; `replied`, then `triaged` or `failed`; `failed`, then `replied` (a late reply); each with a note, and `mark` refuses any
 other step; a `sent` one past its due time (`--due`, 45 minutes by
 default) reads as `expired`, computed when read, so nothing has to run to expire it. `send` refuses an agent missing
 from the registry, an id with characters other than letters, digits, `_`, `.` and `-`, and an id still sent or

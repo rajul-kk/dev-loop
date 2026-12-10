@@ -1246,6 +1246,8 @@ def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_statu
     handoffs.main(["send", "o7-review", "rev", "--task", "o7", "--due", "30m", "check", "the", "diff"])
     assert handoffs.load()["o7-review"]["note"] == "check the diff"
     handoffs.mark("o7-review", "failed", "HTTP 400")
+    handoffs.mark("o7-review", "replied")                                   # the reply came after all
+    handoffs.mark("o7-review", "triaged", "late: 1 fixed")
     handoffs.send("o7-review", "rev", now=t0)
     for argv in (["mark", "o7-review", "done"], ["mark", "nope", "replied"], ["send", "a", "rev", "--due", "0m"],
                  ["wait", "nope"], ["send", "o2 review", "rev"], ["send", "", "rev"], ["nope"]):
