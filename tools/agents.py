@@ -16,8 +16,8 @@ def registry(cfg=CFG):
     out = {}
     for name, e in cfg["agents"].items():
         bad = [k for k, v in e.items() if k not in FIELDS or not isinstance(v, FIELDS[k])] if isinstance(e, dict) else [e]
-        if bad or not e.get("roles") or not all(isinstance(r, str) and r.strip() for r in e["roles"]):
-            raise ValueError(f"agents.{name}: needs roles (non-empty names); known fields {sorted(FIELDS)}; bad: {bad}")
+        if bad or not e.get("roles") or not all(isinstance(r, str) and r and r == r.strip() for r in e["roles"]):
+            raise ValueError(f"agents.{name}: needs roles (names without spaces at either end); known fields {sorted(FIELDS)}; bad: {bad}")
         out[name] = {"channel": "", **e}
     return out
 
@@ -29,6 +29,14 @@ def for_role(role, cfg=CFG):
 
 
 def main(argv):
+    try:
+        run(argv)
+    except ValueError as e:
+        raise SystemExit(str(e))
+
+
+def run(argv):
+    """The CLI commands."""
     if argv[:1] == ["for"] and len(argv) == 2:
         print("\n".join(for_role(argv[1])) or f"no agent takes {argv[1]}")
     elif argv in ([], ["list"]):

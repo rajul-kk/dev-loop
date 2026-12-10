@@ -1153,7 +1153,7 @@ def test_agent_registry_orders_by_role_rank_and_rejects_bad_entries():
                       "c": {"roles": ["writer"]}}}
     assert agents.for_role("reviewer", cfg) == ["b", "a"] and agents.for_role("search", cfg) == []
     assert agents.registry(cfg)["a"]["channel"] == ""
-    for bad in ({"roles": "reviewer"}, {"roles": ["x"], "chanel": "typo"}, {"roles": []}, {"roles": [1]}, {"roles": [" "]},
+    for bad in ({"roles": "reviewer"}, {"roles": ["x"], "chanel": "typo"}, {"roles": []}, {"roles": [1]}, {"roles": [" "]}, {"roles": ["reviewer "]},
                 ["reviewer"], None):
         with pytest.raises(ValueError):
             agents.registry({"agents": {"z": bad}})
