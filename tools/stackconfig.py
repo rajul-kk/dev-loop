@@ -30,6 +30,7 @@ DEFAULTS = {
     "guard_skip": [],                                         # queued repos that get no git hooks
     "instruction_files": [str(HOME / ".claude" / "CLAUDE.md")],  # global instruction files that get the ALWAYS.md block
     "modules": [],                                            # optional skill modules installed (modules/<name>)
+    "agents": {},                                             # name -> {roles: [best first], channel}
 }
 
 

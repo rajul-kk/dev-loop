@@ -30,12 +30,9 @@ Gate ids and the folder format to copy (skill `gate`), if you run gated experime
 
 ## Agents (module `agent-threads`)
 
-| Role | Agent | Channel (thread id or delegate tool) |
-|---|---|---|
-| main agent, only committer | | |
-| second reviewer | | |
-| triage agent (optional) | | |
-| search | | |
+The registry is `agents` in `~/.devstack.json` (`devloop.py agents list`; `tools/README.md`, agents.py): each
+agent's roles (`reviewer`, `triage`, `writer`, `search`), best first, and its channel. Here: the main agent (the only
+committer) and anything the registry can't hold, such as a thread shared with another session.
 
 ## Tools (the verbs skills name, mapped to this harness)
 

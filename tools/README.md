@@ -7,6 +7,7 @@ the behaviour.
 |---|---|
 | `devloop.py` | one command for the rest: `status`, the owner's `pause`/`unpause`, the task-graph verbs on the `tasks.json` above the cwd, and the other tools by name |
 | `flags.py` | the owner's flags: named states with a scope and expiry (pause, and the ones built on it) |
+| `agents.py` | the agent registry: each agent's roles, best first, and its channel |
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
@@ -118,6 +119,14 @@ a pause first as a PAUSED line.
 | Flag | Read by | Effect |
 |---|---|---|
 | `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, the status block | sessions in its scope may stop, none is resumed; running and queued jobs are not touched |
+
+## agents.py
+
+The agents this machine can hand work to, in `~/.devstack.json` under `agents`: `{"<name>": {"roles": [...],
+"channel": "<thread id or delegate tool>"}}`. Roles are the names in the `agent-threads` Roles table (`reviewer`,
+`triage`, `writer`, `search`) or any other name a skill asks for; an agent lists them best first, so `agents.py for reviewer` names first those
+for whom reviewing comes earliest in their list. Unknown fields, a missing or empty `roles` and wrong types are
+refused with the agent's name. `devloop.py agents list|for <role>` runs it.
 
 ## receipts.py
 

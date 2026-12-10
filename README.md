@@ -63,7 +63,7 @@ pause stops the loop starting it again. The pause is one of the owner's flags (`
 scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
 
 **One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, every `taskgraph.py` verb
-(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `install`, `skills`, `sessions`
+(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `install`, `skills`, `sessions`
 (`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
 
 ## The loop
@@ -124,7 +124,7 @@ Written so a coding agent can follow it; each step says how to check it worked. 
 
 2. **Settings.** Create `~/.devstack.json` with the keys that differ from `tools/stackconfig.py`'s defaults; usually
    `harness_skill_dirs`, `instruction_files` (get the `ALWAYS.md` block; default `~/.claude/CLAUDE.md`), `account_dirs`, `disks`/`disk_low_gb`,
-   `tasks`, `modules`, `guard_skip`, `block_hand_pushes`.
+   `tasks`, `modules`, `guard_skip`, `block_hand_pushes`, `agents` (the agents you hand reviews and work to: `tools/README.md`, agents.py).
 3. **Install and verify:**
 
         python tools/install.py --modules <list> --apply   # links skills, adds hooks, prints a rollback record

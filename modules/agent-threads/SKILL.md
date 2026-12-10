@@ -5,17 +5,19 @@ description: Working with other agents - a second-model reviewer, a first-pass t
 
 # Agent threads
 
-LOCAL lists the agents, their roles and their channels (thread ids or delegation tool). The main agent stays the
+The agent registry (`devloop.py agents list`, `agents for <role>`) lists the agents, their roles and their channels (thread ids or delegation tool); LOCAL adds the main agent and any limits. The main agent stays the
 only one that commits; other agents write files and report.
 
 ## Roles
 
+Registry role names are in backticks.
+
 | Role | Does | Never |
 |---|---|---|
 | main agent | plans, writes, triages, decides, commits | hands off triage decisions or owner questions |
-| second reviewer (a model that did not write the work) | a review every round; bounded delegated work (drafts, dry scripts, diagnoses, write-ups) | commits, stages, pushes |
-| triage agent (optional) | labels each round's findings with evidence and the smallest fix; may own part of the code by file | edits files it does not own without saying so |
-| search subagents | one narrow question with the answer's expected form | writing, review or decisions |
+| second reviewer, `reviewer` (a model that did not write the work); `writer` for its delegated work | a review every round; bounded delegated work (drafts, dry scripts, diagnoses, write-ups) | commits, stages, pushes |
+| triage agent, `triage` (optional) | labels each round's findings with evidence and the smallest fix; may own part of the code by file | edits files it does not own without saying so |
+| search subagents, `search` | one narrow question with the answer's expected form | writing, review or decisions |
 
 ## Sending
 

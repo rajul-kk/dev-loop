@@ -1146,3 +1146,16 @@ def test_status_says_not_set_up_for_missing_files(monkeypatch):
     r = loop.status(None)
     assert r["tasks"]["error"].startswith("not set up") and r["timer"]["error"] == "not set up (/x/.commit_schedule missing)"
 
+
+def test_agent_registry_orders_by_role_rank_and_rejects_bad_entries():
+    import agents
+    cfg = {"agents": {"a": {"roles": ["triage", "reviewer"]}, "b": {"roles": ["reviewer"], "channel": "thread x"},
+                      "c": {"roles": ["writer"]}}}
+    assert agents.for_role("reviewer", cfg) == ["b", "a"] and agents.for_role("search", cfg) == []
+    assert agents.registry(cfg)["a"]["channel"] == ""
+    for bad in ({"roles": "reviewer"}, {"roles": ["x"], "chanel": "typo"}, {"roles": []}, {"roles": [1]}, {"roles": [" "]},
+                ["reviewer"], None):
+        with pytest.raises(ValueError):
+            agents.registry({"agents": {"z": bad}})
+    with pytest.raises(ValueError):
+        agents.registry({"agents": [cfg["agents"]["a"]]})
