@@ -54,6 +54,16 @@ tasks that have drifted apart.
    state snapshot beside the handoff. A session waiting on jobs runs `eventlog.py wait` in the background and is
    woken when they finish; one that goes idle with work left can be resumed by `resume.py` on a timer (opt-in).
 
+**Pausing it all.** `python tools/devloop.py pause [reason]` is the owner's switch: the Stop hook lets every session
+stop, `resume.py` launches no session (it still keeps claims), and the status block tells each agent to finish the
+step in hand, write the handoff, claim nothing new and stop. Running jobs carry on and queued jobs still get their
+slots. `devloop.py unpause` lifts it. Pressing Esc still interrupts one session; the pause stops the loop starting
+it again.
+
+**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, every `taskgraph.py` verb
+(`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `install`, `skills`, `sessions`
+(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
+
 ## The loop
 
 | Step | What happens | Skill | What you get |
@@ -111,13 +121,13 @@ Written so a coding agent can follow it; each step says how to check it worked. 
         python tools/install.py --modules all
 
 2. **Settings.** Create `~/.devstack.json` with the keys that differ from `tools/stackconfig.py`'s defaults; usually
-   `harness_skill_dirs`, `instruction_files` (get the `ALWAYS.md` block), `account_dirs`, `disks`/`disk_low_gb`,
+   `harness_skill_dirs`, `instruction_files` (get the `ALWAYS.md` block; default `~/.claude/CLAUDE.md`), `account_dirs`, `disks`/`disk_low_gb`,
    `tasks`, `modules`, `guard_skip`, `block_hand_pushes`.
 3. **Install and verify:**
 
         python tools/install.py --modules <list> --apply   # links skills, adds hooks, prints a rollback record
         python tools/skillcheck.py                          # expect "skills ok"
-        python tools/loop.py status
+        python tools/devloop.py status
         python -m pytest -q tools/test_looptools.py
 
    `python tools/install.py --rollback <record>` undoes it exactly. Then schedule `python tools/resume.py run`

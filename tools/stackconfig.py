@@ -28,7 +28,7 @@ DEFAULTS = {
     "resume_max_per_day": 6,                                  # resume.py run: launches in any 24 h, across all sessions
     "block_hand_pushes": False,                              # deny every hand `git push`/new remote, any repo
     "guard_skip": [],                                         # queued repos that get no git hooks
-    "instruction_files": [],                                  # global instruction files that get the ALWAYS.md block
+    "instruction_files": [str(HOME / ".claude" / "CLAUDE.md")],  # global instruction files that get the ALWAYS.md block
     "modules": [],                                            # optional skill modules installed (modules/<name>)
 }
 

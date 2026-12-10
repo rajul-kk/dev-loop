@@ -232,6 +232,9 @@ def stop(event, path=None):
     path, sid8, left = graph_session(event, path)
     if not cap or not left or not (left[0] or left[1]):
         return None
+    if eventlog.paused():
+        eventlog.emit("stop-guard", "paused", session=sid8)
+        return None
     if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
         eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
         return None

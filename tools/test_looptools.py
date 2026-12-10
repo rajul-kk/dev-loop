@@ -1064,3 +1064,39 @@ def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
     ranked = [i for _, i, *_ in memlint.lints_for([src], shared=mem)]
     assert ranked[0] == "L3" and set(ranked[1:]) == {"L1", "L2"}                  # named file first
     assert memlint.lints_for([tmp_path / "new" / "run_job.sh"], shared=mem)[0][1] == "L3"   # not written yet
+
+
+def test_owner_pause_lets_sessions_stop_and_resume_launch_nothing(graph, tmp_path, monkeypatch, capsys):
+    import devloop
+    import loop
+    import resume
+    ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
+    devloop.main(["pause", "away", "today"])
+    assert eventlog.paused()["reason"] == "away today" and hooks.stop(ev) is None
+    monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent"])
+    monkeypatch.setattr(resume, "due", lambda p, now=None: [("abcd1234", None, 45, "holds a")])
+    assert resume.run([graph]) is None
+    loop.show({"tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"}, "memory": {"error": "x"}})
+    assert "PAUSED by the owner" in capsys.readouterr().out
+    devloop.main(["unpause"])
+    assert eventlog.paused() is None and hooks.stop(ev)["decision"] == "block"
+    assert [e["event"] for e in eventlog.tail(0) if e["job"] == "owner"] == ["paused", "unpaused"]
+
+
+def test_devloop_runs_task_verbs_on_the_graph_above_the_cwd(graph, monkeypatch, capsys):
+    import devloop
+    monkeypatch.chdir(graph.parent)
+    devloop.main(["claim", "b", "opus:ffff0000"])
+    assert taskgraph.load(graph)["b"]["claim"]["agent"] == "opus:ffff0000"
+    with pytest.raises(SystemExit):
+        devloop.main(["nonsense"])
+
+
+def test_status_says_not_set_up_for_missing_files(monkeypatch):
+    import loop
+    def missing(a):
+        raise FileNotFoundError(2, "gone", "/x/.commit_schedule")
+    monkeypatch.setattr(loop, "SECTIONS", [("tasks", lambda a: loop.tasks_section("")), ("timer", missing)])
+    monkeypatch.setitem(loop.CFG, "modules", ["commit-queue"])
+    r = loop.status(None)
+    assert r["tasks"]["error"].startswith("not set up") and r["timer"]["error"] == "not set up (/x/.commit_schedule missing)"

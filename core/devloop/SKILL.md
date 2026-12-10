@@ -58,7 +58,8 @@ the one that governs a step before acting, and before reporting done check the w
 - **Re-plan an ambition** when a result contradicts its approach, a task serving it is dropped or blocked twice, a
   milestone finishes, or its scope, budget or deadline changes: re-state confidence, re-chain its tasks, check
   `plan`, record why in `decisions.md`. A change of direction or scope is the owner's question.
-- **Stopping** (owner, 6 Dec 2026): while I hold a task or an agent task is free, I keep working; the Stop hook sends
+- **Stopping** (owner, 6 Dec 2026): when the status block opens with PAUSED, I finish the step in hand, write the
+  handoff, claim nothing new and stop. Otherwise, while I hold a task or an agent task is free, I keep working; the Stop hook sends
   me back otherwise. Waiting on jobs, I start `eventlog.py wait <jobs|run:id|task:id>` in the background and end the turn; I am
   woken when they finish. I stop only when the owner says so, for an owner question, every free task waiting on a
   review or another agent, a budget or round limit, or the same task failing twice, and then end the message with

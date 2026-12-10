@@ -109,6 +109,9 @@ def launched_today(now):
 def run(paths, now=None):
     """Launches resume_cmd for the first due session not just launched, within the daily cap; returns its sid8."""
     now = now or datetime.now()
+    if p := eventlog.paused():
+        print(f"paused by the owner at {p['t']} ({p['reason']}): no session launched", file=sys.stderr)
+        return None
     if launched_today(now) >= CFG["resume_max_per_day"]:
         print(f"resume budget spent: {CFG['resume_max_per_day']} launches in 24 h (resume_max_per_day)", file=sys.stderr)
         return None

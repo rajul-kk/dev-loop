@@ -44,7 +44,7 @@ def lock_held(path):
 
 def tasks_section(path):
     if not path:
-        raise ValueError('no tasks file: set "tasks" in ~/.devstack.json or pass --tasks')
+        return {"error": 'not set up: set "tasks" in ~/.devstack.json or pass --tasks'}
     doc = taskgraph.load_doc(path)
     t = doc["tasks"]
     problems = taskgraph.check(t) + taskgraph.ambition_problems(doc)
@@ -140,12 +140,17 @@ def status(a):
             continue
         try:
             out[name] = fn(a)
+        except FileNotFoundError as exc:    # a module or file this machine has not set up yet
+            out[name] = {"error": f"not set up ({exc.filename} missing)"}
         except Exception as exc:  # noqa: BLE001  one broken source must not hide the others
             out[name] = {"error": f"{type(exc).__name__}: {exc}"}
     return out
 
 
 def show(r):
+    if p := eventlog.paused():
+        print(f"PAUSED by the owner at {p['t']}: {p['reason']}. Finish the step in hand, write the handoff, claim "
+              "nothing new, then stop. Lifted with `devloop.py unpause`.")
     t = r["tasks"]
     if "error" in t:
         print("tasks:", t["error"])
