@@ -6,6 +6,7 @@ the behaviour.
 | Tool | Job |
 |---|---|
 | `devloop.py` | one command for the rest: `status`, the owner's `pause`/`unpause`, the task-graph verbs on the `tasks.json` above the cwd, and the other tools by name |
+| `flags.py` | the owner's flags: named states with a scope and expiry (pause, and the ones built on it) |
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
@@ -105,10 +106,18 @@ task marked done or dropped, in any graph). `--since <local ISO time>` ignores e
 launches. Run it as a background command and Claude Code wakes the session when it exits. `launch.py` and
 `with_slot.sh` log `end rc=<code>` themselves, so a slot job needs no one watching.
 
-`paused()` and `set_paused(reason)` keep the owner's pause in `paused.json` beside the log (time and reason), not
-in the log, which rotates; each pause and unpause is also an `owner` event. `devloop.py pause` sets it; while it is
-set, `hooks.py stop` lets sessions stop, `resume.py run` launches nothing and `loop.py status` opens with a PAUSED
-line. Running and queued jobs are not touched.
+## flags.py
+
+The owner's standing instructions as data: each flag has a name, a scope (`all`, `project:<folder holding the
+tasks.json>`, `agent:<name>`), a reason, the time set and an optional expiry (`--for 30m|8h|2d`); `--here` names the project whose `tasks.json` is above the current folder. They live in
+`flags.json` beside the event log (not in the log, which rotates), written atomically under a lock; each set and
+clear is also an `owner` event. Expiry is checked wherever a flag is read, so nothing has to run to end one. A
+damaged file reads as a pause of everything until the owner clears it. `loop.py status` lists every live flag,
+a pause first as a PAUSED line.
+
+| Flag | Read by | Effect |
+|---|---|---|
+| `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, the status block | sessions in its scope may stop, none is resumed; running and queued jobs are not touched |
 
 ## receipts.py
 
@@ -165,7 +174,7 @@ relaunched session); one started without its id there is never renewed, so it re
 most once per `resume_idle_min` per session and at most `resume_max_per_day` (6) times in any 24 hours, detached, in the transcript's last `cwd`, filling in `{session}` (the full id), `{prompt}` (read `handoff.md` and the
 snapshot, then carry on), `{cwd}` and `{account}` (the account dir the transcript is under); `resume_env` adds
 environment variables with the same fields, such as `{"CLAUDE_CONFIG_DIR": "{account}"}` so each session resumes on
-its own account. While the owner's pause is set, `run` keeps the claims and launches nothing. `resume_cmd` is empty by default because launching agents uses quota; `run` then only keeps the
+its own account. A session whose project, or everything, is paused is not launched; its claims are still kept. `resume_cmd` is empty by default because launching agents uses quota; `run` then only keeps the
 claims. Run `resume.py run` every 15 minutes either way: on Windows a Task Scheduler task running
 `pythonw <tools>/resume.py run`, elsewhere a cron line `*/15 * * * * python3 <tools>/resume.py run`. To resume
 sessions too, set `resume_cmd` in `~/.devstack.json` (for example `["claude", "--resume", "{session}", "-p",
@@ -197,7 +206,7 @@ folder, a dangling link, a skill devloop names that doesn't exist or one devloop
 | `hooks.py bash-guard` | denies a python/sed/perl/node/cat/tee heredoc whose body holds a backslash sequence that arrives changed (the Bash tool halves every `\\`, even under a quoted delimiter; an unquoted one also lets bash rewrite `\$`, `` \` `` and a line-ending backslash; a lone `\n` or `C:\Users` arrives intact), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
 | `hooks.py memory-check` | runs memlint after a write under a memory folder |
 | `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145) |
-| `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free (todo and ready, or running on an expired claim), naming them, unless the owner has paused the loop (`devloop.py pause`) or the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) nudges in a row without progress (a claim or `ended_by` change resets the count), kept under a lock in `stop-nudges.json` beside the event log; a session with a background task running (such as `eventlog.py wait`) may stop, since Claude Code wakes it when that task exits; each nudge, wait and reasoned stop is an event-log line |
+| `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free (todo and ready, or running on an expired claim), naming them, unless the owner has paused everything or this project (a `pause` flag) or the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) nudges in a row without progress (a claim or `ended_by` change resets the count), kept under a lock in `stop-nudges.json` beside the event log; a session with a background task running (such as `eventlog.py wait`) may stop, since Claude Code wakes it when that task exits; each nudge, wait and reasoned stop is an event-log line |
 | `hooks.py pre-compact` | for the same sessions: writes `handoff-auto-<session8>.md` beside `tasks.json` (held and free tasks, `handoff.md` age, the last three assistant messages from the transcript) and prints text Claude Code adds to the compaction prompt. It does not block: Claude Code compacts anyway once the context is too long. After compaction, `session` points the same session at `handoff.md` and its own snapshot |
 | `hooks.py stuck` | on a failed tool call (`PostToolUseFailure`): counts identical calls (tool and input) per session in `stuck.json` beside the event log; on the 3rd failure, and every 3rd after, tells the agent not to rerun it unchanged; the 3rd opens a `stuck` incident in the learning log |
 | `gitguard.py` pre-commit, pre-push | in an agent's shell only (an env marker from the config's `agent_env_markers`): commits only with the queue's private index (`GIT_INDEX_FILE`), pushes only for branch pairs in the repo's queue `plan.json` or the push scheduler's `branches.json` (the scheduler's `<sha>:<branch>` chunks included) |

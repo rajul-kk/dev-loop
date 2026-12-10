@@ -54,13 +54,15 @@ tasks that have drifted apart.
    state snapshot beside the handoff. A session waiting on jobs runs `eventlog.py wait` in the background and is
    woken when they finish; one that goes idle with work left can be resumed by `resume.py` on a timer (opt-in).
 
-**Pausing it all.** `python tools/devloop.py pause [reason]` is the owner's switch: the Stop hook lets every session
-stop, `resume.py` launches no session (it still keeps claims), and the status block tells each agent to finish the
-step in hand, write the handoff, claim nothing new and stop. Running jobs carry on and queued jobs still get their
-slots. `devloop.py unpause` lifts it. Pressing Esc still interrupts one session; the pause stops the loop starting
-it again.
+**Pausing.** `python tools/devloop.py pause [--here | --scope project:<name>] [--for 8h] [reason]` is the owner's switch,
+for everything or one project (the folder holding its `tasks.json`), optionally for a set time: the Stop hook lets
+those sessions stop, `resume.py` launches none of them (it still keeps claims), and the status block tells each agent
+to finish the step in hand, write the handoff, claim nothing new and stop. Running jobs carry on and queued jobs
+still get their slots. `devloop.py unpause [--scope ...]` lifts it. Pressing Esc still interrupts one session; the
+pause stops the loop starting it again. The pause is one of the owner's flags (`flags.py`): a named state with a
+scope (`all`, `project:<name>`, `agent:<name>`), a reason and an optional expiry, which other tools read the same way.
 
-**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, every `taskgraph.py` verb
+**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, every `taskgraph.py` verb
 (`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `install`, `skills`, `sessions`
 (`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
 

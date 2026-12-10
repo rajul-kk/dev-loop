@@ -605,12 +605,14 @@ def test_gitguard_markers_case_and_prefix():
 
 
 def test_goals_check_pairs_headings_with_tasks():
-    tasks = {"a": {"status": "todo"}, "b": {"status": "done"}, "c": {"status": "running"}}
-    text = "# Goals\n\n## 1. Do A [task: a]\nprose\n## 2. Old B [task: b]\n## 3. Free text\n## 4. Gone [task: z]\n"
+    tasks = {"a": {"status": "todo"}, "b": {"status": "done"}, "c": {"status": "running"}, "d": {}, "e": {}}
+    text = ("# Goals\n\n## 1. Do A [task: a]\nprose\n## 2. Old B [task: b]\n## 3. Free text\n## 4. Gone [task: z]\n"
+            "## 5. E [task: e]\n")
     assert taskgraph.goals_check(tasks, text) == [
         "goals.md: heading for b (done): pop it",
         "goals.md: heading for z (not in tasks.json): pop it",
         "goals.md: no heading for live task c",
+        "goals.md: no heading for live task d",
         "goals.md: 1 headings carry no [task: id] tag",
     ]
 
@@ -1068,11 +1070,12 @@ def test_lints_for_ranks_by_rare_shared_words_and_named_files(tmp_path):
 
 def test_owner_pause_lets_sessions_stop_and_resume_launch_nothing(graph, tmp_path, monkeypatch, capsys):
     import devloop
+    import flags
     import loop
     import resume
     ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
     devloop.main(["pause", "away", "today"])
-    assert eventlog.paused()["reason"] == "away today" and hooks.stop(ev) is None
+    assert flags.get("pause")["reason"] == "away today" and hooks.stop(ev) is None
     monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent"])
     monkeypatch.setattr(resume, "due", lambda p, now=None: [("abcd1234", None, 45, "holds a")])
     assert resume.run([graph]) is None
@@ -1082,18 +1085,47 @@ def test_owner_pause_lets_sessions_stop_and_resume_launch_nothing(graph, tmp_pat
         return [("abcd1234", None, 45, "holds a")]
     monkeypatch.setattr(resume, "due", paused_mid_scan)
     assert resume.run([graph]) is None
-    loop.show({"paused": eventlog.paused(), "tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"},
+    loop.show({"flags": flags.active(), "tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"},
                "memory": {"error": "x"}})
-    assert "PAUSED by the owner" in capsys.readouterr().out
+    assert "PAUSED pause (all)" in capsys.readouterr().out
     assert hooks.stop({**ev, "last_assistant_message": "Stopping: owner question"}) is None
     assert eventlog.state()["stop-guard"]["event"] == "stopped"                     # the reason still parks it
-    for argv in (["pause", "--help"], ["unpause", "x"]):
+    for argv in (["pause", "--help"], ["unpause", "x"], ["pause", "--scope", "projct:x"], ["pause", "--for", "8"],
+                 ["pause", "--for", "0m"], ["unpause", "--for", "8h"], ["pause", "--here", "--scope", "all"]):
         with pytest.raises(SystemExit):
             devloop.main(argv)
-    assert eventlog.paused()["reason"] == "away today"
+    assert flags.get("pause")["reason"] == "away today"
     devloop.main(["unpause"])
-    assert eventlog.paused() is None and hooks.stop(ev)["decision"] == "block"
-    assert [e["event"] for e in eventlog.tail(0) if e["job"] == "owner"] == ["paused", "unpaused"] * 2
+    assert flags.get("pause") is None and hooks.stop(ev)["decision"] == "block"
+    assert [e["event"] for e in eventlog.tail(0) if e["job"] == "owner"] == ["set", "cleared"] * 2
+
+
+def test_flags_are_scoped_expire_and_fail_closed(graph, monkeypatch):
+    import flags
+    import resume
+    here = flags.project_scope(graph)
+    ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
+    flags.main(["set", "pause", "--scope", "project:elsewhere", "other", "work"])
+    assert hooks.stop(ev)["decision"] == "block"                                   # another project's pause
+    flags.main(["set", "pause", "--scope", here, "--for", "30m", "this", "one"])
+    assert hooks.stop(ev) is None
+    monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent"])
+    monkeypatch.setattr(resume, "due", lambda p, now=None: [("abcd1234", None, 45, "holds a")])
+    assert resume.run([graph]) is None
+    later = datetime.now() + timedelta(minutes=31)
+    assert flags.get("pause", (here,), later) is None and len(flags.active(later)) == 1   # expired; other stays
+    monkeypatch.chdir(graph.parent)
+    flags.main(["clear", "pause", "--here"])
+    assert hooks.stop(ev)["decision"] == "block"
+    monkeypatch.chdir(graph.parent.parent)                                          # no tasks.json above
+    monkeypatch.setitem(hooks.CFG, "tasks", str(graph))
+    with pytest.raises(SystemExit):
+        flags.main(["set", "pause", "--here"])                                     # never the config's default
+    flags.path().write_text("[]", encoding="utf-8")
+    import loop
+    assert "error" in loop.status(None)["flags"]                                    # reported, status still runs
+    flags.path().write_text("{broken", encoding="utf-8")
+    assert flags.get("pause")["reason"] == "flags.json unreadable"                 # damaged: treated as paused
 
 
 def test_devloop_runs_task_verbs_on_the_graph_above_the_cwd(graph, monkeypatch, capsys):
@@ -1113,3 +1145,4 @@ def test_status_says_not_set_up_for_missing_files(monkeypatch):
     monkeypatch.setitem(loop.CFG, "modules", ["commit-queue"])
     r = loop.status(None)
     assert r["tasks"]["error"].startswith("not set up") and r["timer"]["error"] == "not set up (/x/.commit_schedule missing)"
+

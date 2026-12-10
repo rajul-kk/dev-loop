@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import dispatch  # noqa: E402
 import eventlog  # noqa: E402
+import flags  # noqa: E402
 from stackconfig import CFG  # noqa: E402
 import memlint  # noqa: E402
 import skillcheck
@@ -109,7 +110,7 @@ def watches_section(sched=SCHED):
     return [dict(id=w["id"], state=f"fired {w['started']} pid {w.get('pid')}" if "started" in w else "armed") for w in ws]
 
 
-SECTIONS = [("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
+SECTIONS = [("flags", lambda a: flags.active()), ("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
@@ -134,7 +135,7 @@ NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown o
 
 
 def status(a):
-    out = {"paused": eventlog.paused()}
+    out = {}
     for name, fn in SECTIONS:
         if name in NEEDS and NEEDS[name] not in CFG["modules"]:
             continue
@@ -148,9 +149,14 @@ def status(a):
 
 
 def show(r):
-    if p := r.get("paused"):
-        print(f"PAUSED by the owner at {p['t']}: {p['reason']}. Finish the step in hand, write the handoff, claim "
-              "nothing new, then stop. Lifted with `devloop.py unpause`.")
+    fl = r.get("flags", [])
+    if isinstance(fl, dict):
+        print("flags:", fl["error"])
+        fl = []
+    for f in sorted(fl, key=lambda f: f["name"] != "pause"):
+        print(("PAUSED " if f["name"] == "pause" else "flag ") + flags.describe(f) + (
+              ". In that scope: finish the step in hand, write the handoff, claim nothing new, then stop."
+              if f["name"] == "pause" else ""))
     t = r["tasks"]
     if "error" in t:
         print("tasks:", t["error"])

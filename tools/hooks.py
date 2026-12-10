@@ -181,12 +181,12 @@ def session(event):
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
-def project_tasks(cwd):
-    """The tasks.json of the project `cwd` is in (nearest one walking up), else the config's default."""
+def project_tasks(cwd, default=True):
+    """The tasks.json of the project `cwd` is in (nearest one walking up), else the config's default if `default`."""
     for d in [Path(cwd), *Path(cwd).parents] if cwd else []:
         if (d / "tasks.json").is_file():
             return d / "tasks.json"
-    return Path(CFG["tasks"]) if CFG["tasks"] and Path(CFG["tasks"]).is_file() else None
+    return Path(CFG["tasks"]) if default and CFG["tasks"] and Path(CFG["tasks"]).is_file() else None
 
 
 def graph_session(event, path=None):
@@ -228,6 +228,7 @@ def age(path):
 def stop(event, path=None):
     """Sends a session that worked the task graph back to work while it holds a task or agent tasks are free."""
     import eventlog
+    import flags
     cap = CFG["stop_nudges"]
     path, sid8, left = graph_session(event, path)
     if not cap or not left or not (left[0] or left[1]):
@@ -235,7 +236,7 @@ def stop(event, path=None):
     if m := STOP_REASON.search(event.get("last_assistant_message") or ""):
         eventlog.emit("stop-guard", "stopped", session=sid8, reason=m.group(1)[:300])
         return None
-    if eventlog.paused():
+    if flags.get("pause", ("all", flags.project_scope(path))):
         eventlog.emit("stop-guard", "paused", session=sid8)
         return None
     if event.get("background_tasks"):    # Claude Code wakes the session when one exits (eventlog.py wait)

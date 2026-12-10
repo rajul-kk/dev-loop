@@ -11,3 +11,12 @@ core/untangle-codebase/
 # job logs written by launch.py and with_slot.sh runs
 tools/gates/
 .coverage
+# devloop project records (untracked)
+tasks.json
+goals.md
+ambitions.md
+context.md
+context-archive.md
+decisions.md
+handoff.md
+handoff-auto-*.md

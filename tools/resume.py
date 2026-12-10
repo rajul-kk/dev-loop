@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import eventlog
+import flags
 import hooks
 import taskgraph
 from stackconfig import CFG
@@ -113,10 +114,10 @@ def run(paths, now=None):
         print(f"resume budget spent: {CFG['resume_max_per_day']} launches in 24 h (resume_max_per_day)", file=sys.stderr)
         return None
     pending = sorted(((d, p) for p in paths for d in due(p, now)), key=lambda x: (not x[0][3].startswith("holds"), x[0][2]))
-    if pause := eventlog.paused():
-        print(f"paused by the owner at {pause['t']} ({pause['reason']}): no session launched", file=sys.stderr)
-        return None
     for (sid8, tr, idle, why), path in pending:
+        if pause := flags.get("pause", ("all", flags.project_scope(path))):
+            print(f"{sid8} not launched: paused by the owner ({flags.describe(pause)})", file=sys.stderr)
+            continue
         def step(last):
             recent = last.get("t") and (now - datetime.fromisoformat(last["t"])).total_seconds() < CFG["resume_idle_min"] * 60
             return None if recent else {"t": now.isoformat(timespec="seconds")}
@@ -128,8 +129,8 @@ def run(paths, now=None):
         cmd = [a.format(**fill) for a in CFG["resume_cmd"]]
         env = dict(os.environ, **{k: v.format(**fill) for k, v in CFG["resume_env"].items()})
         log = open(LAUNCHED.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8")
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-        subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, creationflags=flags,
+        spawn = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, creationflags=spawn,
                          start_new_session=sys.platform != "win32")
         eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why)
         return sid8

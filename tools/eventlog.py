@@ -32,27 +32,6 @@ def emit(job, event, log=None, **details):
     return rec
 
 
-def paused(log=None):
-    """The owner's pause ({t, reason}) while one is set, else None."""
-    try:
-        return json.loads(Path(log or LOG).with_name("paused.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except ValueError:      # a damaged flag still means the owner paused
-        return {"t": "?", "reason": "paused.json unreadable"}
-
-
-def set_paused(reason, log=None):
-    """Sets the owner's pause with `reason`, or lifts it when `reason` is None; logs either."""
-    f = Path(log or LOG).with_name("paused.json")
-    if reason is None:
-        f.unlink(missing_ok=True)
-        return emit("owner", "unpaused", log)
-    rec = emit("owner", "paused", log, reason=reason)
-    f.write_text(json.dumps({"t": rec["t"], "reason": reason}), encoding="utf-8")
-    return rec
-
-
 def tail(n=20, log=None, tail_bytes=1 << 20):
     log = Path(log or LOG)
     try:

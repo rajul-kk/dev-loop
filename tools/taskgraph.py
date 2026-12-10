@@ -279,10 +279,11 @@ def set_status(path, tid, status):
 def goals_check(tasks, text):
     """Mismatches between goals.md headings tagged `[task: id]` and tasks.json."""
     tagged = re.findall(r"^#+ .*\[task:\s*([\w.-]+)\]", text, re.MULTILINE)
-    out = [f"goals.md: heading for {t} ({tasks[t]['status'] if t in tasks else 'not in tasks.json'}): pop it"
-           for t in tagged if tasks.get(t, {}).get("status", "missing") in ("done", "dropped", "missing")]
-    out += [f"goals.md: no heading for live task {t}" for t, v in tasks.items()
-            if v["status"] in ("todo", "running") and t not in tagged]
+    status = {t: v.get("status", "todo") for t, v in tasks.items()}
+    out = [f"goals.md: heading for {t} ({status.get(t, 'not in tasks.json')}): pop it"
+           for t in tagged if status.get(t) not in ("todo", "running")]
+    out += [f"goals.md: no heading for live task {t}" for t, s in status.items()
+            if s in ("todo", "running") and t not in tagged]
     untagged = len(re.findall(r"^## (?!.*\[task:)", text, re.MULTILINE))
     return out + ([f"goals.md: {untagged} headings carry no [task: id] tag"] if untagged else [])
 
