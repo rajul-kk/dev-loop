@@ -25,6 +25,8 @@ def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("status", [])
     if cmd == "status":
         importlib.import_module("loop").main(["status", *args])
+    elif cmd in ("pause", "unpause") and ({"-h", "--help"} & set(args) or cmd == "unpause" and args):
+        raise SystemExit(__doc__)
     elif cmd == "pause":
         eventlog.set_paused(" ".join(args) or "no reason given")
         print("paused: sessions may stop, resume.py launches nothing; running jobs carry on. Undo: devloop.py unpause")

@@ -1076,11 +1076,24 @@ def test_owner_pause_lets_sessions_stop_and_resume_launch_nothing(graph, tmp_pat
     monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent"])
     monkeypatch.setattr(resume, "due", lambda p, now=None: [("abcd1234", None, 45, "holds a")])
     assert resume.run([graph]) is None
-    loop.show({"tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"}, "memory": {"error": "x"}})
+    devloop.main(["unpause"])
+    def paused_mid_scan(p, now=None):
+        devloop.main(["pause", "away", "today"])
+        return [("abcd1234", None, 45, "holds a")]
+    monkeypatch.setattr(resume, "due", paused_mid_scan)
+    assert resume.run([graph]) is None
+    loop.show({"paused": eventlog.paused(), "tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"},
+               "memory": {"error": "x"}})
     assert "PAUSED by the owner" in capsys.readouterr().out
+    assert hooks.stop({**ev, "last_assistant_message": "Stopping: owner question"}) is None
+    assert eventlog.state()["stop-guard"]["event"] == "stopped"                     # the reason still parks it
+    for argv in (["pause", "--help"], ["unpause", "x"]):
+        with pytest.raises(SystemExit):
+            devloop.main(argv)
+    assert eventlog.paused()["reason"] == "away today"
     devloop.main(["unpause"])
     assert eventlog.paused() is None and hooks.stop(ev)["decision"] == "block"
-    assert [e["event"] for e in eventlog.tail(0) if e["job"] == "owner"] == ["paused", "unpaused"]
+    assert [e["event"] for e in eventlog.tail(0) if e["job"] == "owner"] == ["paused", "unpaused"] * 2
 
 
 def test_devloop_runs_task_verbs_on_the_graph_above_the_cwd(graph, monkeypatch, capsys):

@@ -134,7 +134,7 @@ NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown o
 
 
 def status(a):
-    out = {}
+    out = {"paused": eventlog.paused()}
     for name, fn in SECTIONS:
         if name in NEEDS and NEEDS[name] not in CFG["modules"]:
             continue
@@ -148,7 +148,7 @@ def status(a):
 
 
 def show(r):
-    if p := eventlog.paused():
+    if p := r.get("paused"):
         print(f"PAUSED by the owner at {p['t']}: {p['reason']}. Finish the step in hand, write the handoff, claim "
               "nothing new, then stop. Lifted with `devloop.py unpause`.")
     t = r["tasks"]

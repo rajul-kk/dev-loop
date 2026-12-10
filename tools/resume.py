@@ -109,13 +109,13 @@ def launched_today(now):
 def run(paths, now=None):
     """Launches resume_cmd for the first due session not just launched, within the daily cap; returns its sid8."""
     now = now or datetime.now()
-    if p := eventlog.paused():
-        print(f"paused by the owner at {p['t']} ({p['reason']}): no session launched", file=sys.stderr)
-        return None
     if launched_today(now) >= CFG["resume_max_per_day"]:
         print(f"resume budget spent: {CFG['resume_max_per_day']} launches in 24 h (resume_max_per_day)", file=sys.stderr)
         return None
     pending = sorted(((d, p) for p in paths for d in due(p, now)), key=lambda x: (not x[0][3].startswith("holds"), x[0][2]))
+    if pause := eventlog.paused():
+        print(f"paused by the owner at {pause['t']} ({pause['reason']}): no session launched", file=sys.stderr)
+        return None
     for (sid8, tr, idle, why), path in pending:
         def step(last):
             recent = last.get("t") and (now - datetime.fromisoformat(last["t"])).total_seconds() < CFG["resume_idle_min"] * 60
