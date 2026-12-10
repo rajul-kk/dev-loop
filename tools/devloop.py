@@ -6,6 +6,7 @@ CLI: python devloop.py status [--tasks <tasks.json>] [--json]
                      | flags list | set <name> ... | clear <name> ...   (flags.py)
                      | tick                      (start dead daemons, run due periodic services: services.py)
                      | ps [--json]               (one table: sessions, claims, agents, handoffs, jobs, services: ps.py)
+                     | usage list | add <resource> [amount [note]]   (runs per agent or resource against budgets: usage.py)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
                      | <tool> [args]             (tools: agents, handoffs, services, install, skills, sessions, events, learn, slots, queue,
                                                   launch, receipts)
@@ -20,7 +21,7 @@ import flags  # noqa: E402
 import hooks  # noqa: E402
 
 TOOLS = {"ps": "ps", "flags": "flags", "agents": "agents", "handoffs": "handoffs", "services": "services", "install": "install", "skills": "skillcheck", "sessions": "resume", "events": "eventlog", "learn": "learn",
-         "slots": "slots", "queue": "dispatch", "launch": "launch", "receipts": "receipts"}
+         "slots": "slots", "queue": "dispatch", "launch": "launch", "receipts": "receipts", "usage": "usage"}
 TASK_VERBS = {"next", "blocked", "check", "claims", "plan", "claim", "renew", "release", "done", "drop", "start",
               "ambitions", "ambition", "retire", "serve", "goals"}
 

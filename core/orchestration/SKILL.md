@@ -14,8 +14,8 @@ never in a skill or in code.
 | Primitive | Holds | Rule |
 |---|---|---|
 | event log (`eventlog.py`) | wake-ups: a job ended, a handoff ended, a flag changed | never the record of a fact; it rotates |
-| state files beside the log | `flags.json`, `agents-state.json`, `handoffs.json`, `services.json`; claims live in each `tasks.json` | locked JSON, written atomically; expiry is computed when read |
-| registries in `~/.devstack.json` | `agents`, `services`, `away_powers` | owner-edited, checked at every level; a change is the owner's setup change |
+| state files beside the log | `flags.json`, `agents-state.json`, `handoffs.json`, `services.json`, `usage.jsonl` (never rotated); claims live in each `tasks.json` | locked JSON, written atomically; expiry is computed when read |
+| registries in `~/.devstack.json` | `agents`, `services`, `away_powers`, `budgets` | owner-edited, checked at every level; a change is the owner's setup change |
 | views | the status block (`devloop.py status`), `devloop.py ps` (one row per session, claim, agent, handoff, job, service), each tool's `list` | change nothing they show; the status block's upkeep records new incidents for `learn.py` and clears dead slot holders |
 | one tick | `devloop.py tick`, run by the OS every 15 minutes (or the shortest `every_min`) | starts what is down and runs what is due; nothing else needs a scheduler |
 
@@ -45,6 +45,7 @@ Read it at session start and at each loop step (`devloop.py status`, also printe
 | PAUSED / AWAY | as above |
 | tasks: next, running, HASH | claim the next free task; break a hashed ambition into goals (`devloop`) |
 | handoffs | read each reply and record it (below); an EXPIRED one: read the thread, then `mark ... failed` or resend |
+| usage | a budget at WARN or OVER (`devloop.py usage list`): prefer another agent or resource for new work, and tell the owner at OVER; budgets warn only, so nothing stops by itself |
 | agents down | they are skipped by `agents for <role>` until the time shown; nothing to do |
 | services | a `down` daemon or a `due` periodic: the next tick handles it; still there after 15 minutes: `tick` by hand, then check its log |
 | resume due | a session idle with work left; `resume.py run` launches it if `resume_cmd` is set |

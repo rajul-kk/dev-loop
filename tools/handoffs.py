@@ -15,6 +15,7 @@ import agents
 import eventlog
 import flags
 import taskgraph
+import usage
 
 OPEN = ("sent", "replied")      # replied: back, not yet triaged
 NEXT = {"sent": ("replied", "quota", "failed"), "replied": ("triaged", "failed"), "failed": ("replied",)}
@@ -67,6 +68,7 @@ def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None, gr
     def add(doc):
         if hid in doc and doc[hid]["state"] in OPEN:
             raise SystemExit(f"handoff {hid} is still {doc[hid]['state']}; mark it first or use a new id")
+        usage.add(agent, 1, hid, now)     # inside the ledger lock: a failed count leaves no saved handoff to block a retry
         doc[hid] = h
     _write(add)
     eventlog.emit(f"handoff-{hid}", "sent", agent=agent, kind=kind)

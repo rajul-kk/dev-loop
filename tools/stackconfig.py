@@ -32,7 +32,8 @@ DEFAULTS = {
     "modules": [],                                            # optional skill modules installed (modules/<name>)
     "services": {},                                           # name -> {start: argv, cwd, lock [+ marker] | every_min}
     "agents": {},                                             # name -> {roles: [best first], channel}
-    "away_powers": [],                                        # owner decisions an agent may take while the owner is away
+    "away_powers": [],
+    "budgets": {},                                            # usage.py: resource -> {limit, per: 5h|7d, warn: 0.8}; warns only                                        # owner decisions an agent may take while the owner is away
 }
 
 

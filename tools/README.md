@@ -9,8 +9,9 @@ the behaviour.
 | `flags.py` | the owner's flags: named states with a scope and expiry (pause, and the ones built on it) |
 | `agents.py` | the agent registry: each agent's roles, best first, and its channel |
 | `handoffs.py` | the ledger of reviews, triage and work sent to other agents, until each is triaged or flagged |
+| `usage.py` | runs and units used per agent or resource, warned against the owner's budgets |
 | `services.py` | the daemons and periodic commands this machine keeps running, and `tick`, which starts and runs them |
-| `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift |
+| `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift, usage warnings |
 | `ps.py` | one table of what runs: sessions and their claims, agents, open handoffs, jobs in slots, services |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
@@ -169,7 +170,18 @@ default) reads as `expired`, computed when read, so nothing has to run to expire
 from the registry, an id with characters other than letters, digits, `_`, `.` and `-`, and an id still sent or
 replied. `wait <id> ...` returns at once for one already marked, and otherwise when each has an end
 event since it was sent, or when the last falls due. `list` shows the open ones (`--all`: every one); the status block lists them,
-an expired one as EXPIRED.
+an expired one as EXPIRED. Each accepted `send` also counts one run for that agent in `usage.py`.
+
+## usage.py
+
+`usage.jsonl` beside the event log: one line per use (time, resource, amount, note), appended under a lock and
+never rotated, so a budget's window always has its whole history. `handoffs.py send` adds one run per handoff;
+`usage add <resource> [amount [note]]` records anything else (GPU hours, a paid run). `budgets` in
+`~/.devstack.json` (`{"<resource>": {"limit": 30, "per": "7d", "warn": 0.8}}`, none by default) sets a limit per
+rolling window; `usage list` shows each budget's use and level (WARN at `warn` of the limit, OVER at it) and any
+resource with no budget over the last day; the status block shows a `usage:` line only for budgets at WARN or OVER,
+or a bad `budgets` entry. Budgets only warn: nothing is refused. A run count is a proxy for a provider's quota, not a
+reading of it.
 
 ## services.py
 

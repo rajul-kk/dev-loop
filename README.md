@@ -62,13 +62,14 @@ still get their slots. `devloop.py unpause [--scope ...]` lifts it. Pressing Esc
 pause stops the loop starting it again. The pause is one of the owner's flags (`flags.py`): a named state with a
 scope (`all`, `project:<name>`, `agent:<id or name>`), a reason and an optional expiry, which other tools read the same way.
 `devloop.py away [--here] [--for 3d] [reason]` and `back` are another: while away, agents in its scope take the owner
-decisions listed in `away_powers` in `~/.devstack.json` (none by default) and tag each in `decisions.md`.
+decisions listed in `away_powers` in `~/.devstack.json` (none by default) and tag each in `decisions.md`. `budgets` there (none by default) sets a run or unit limit per
+agent or resource over a rolling window; `usage.py` counts each handoff as one run and the status block warns near a limit.
 How agents use all of this (controls, claims, other agents, handoffs, services and the tick) is one skill,
 `orchestration`.
 
-**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `away`, `back`, `flags`, `tick`, every `taskgraph.py` verb
+**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `away`, `back`, `flags`, `tick`, `ps`, every `taskgraph.py` verb
 (`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `handoffs`, `services`, `install`, `skills`, `sessions`
-(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`.
+(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`, `usage`.
 
 ## The loop
 

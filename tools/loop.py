@@ -22,6 +22,7 @@ import skillcheck
 import slots  # noqa: E402
 from stalelock import lock_held  # noqa: E402
 import taskgraph  # noqa: E402
+import usage  # noqa: E402
 
 TASKS = CFG["tasks"]
 SCHED = Path(os.environ.get("COMMIT_SCHEDULE", CFG["commit_schedule"]))
@@ -100,7 +101,7 @@ SECTIONS = [("flags", lambda a: flags.active()), ("tasks", lambda a: tasks_secti
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
             ("resume", lambda a: resume_section()), ("services", lambda a: sorted(services.view().items())),
             ("handoffs", lambda a: sorted(handoffs.pending().items())),
-            ("agents", lambda a: sorted(agents.downs().items()))]
+            ("agents", lambda a: sorted(agents.downs().items())), ("usage", lambda a: usage.warnings())]
 
 
 def resume_section():
@@ -189,6 +190,9 @@ def show(r):
     if ag:
         print("agents down:", ag["error"] if isinstance(ag, dict) else ", ".join(
             f"{n} until {d['until']} ({d['reason'][:60]})" for n, d in ag))
+    us = r.get("usage", [])
+    if us:
+        print("usage:", us["error"] if isinstance(us, dict) else "; ".join(us) + " (devloop.py usage list)")
     sv = r.get("services", [])
     if sv:
         print("services:", sv["error"] if isinstance(sv, dict) else ", ".join(f"{n} {s}" for n, s in sv))

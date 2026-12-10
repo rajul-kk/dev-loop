@@ -1407,3 +1407,52 @@ def test_ps_joins_sessions_agents_handoffs_jobs_and_services_without_writing(gra
     assert capsys.readouterr().out.startswith("KIND ")
     with pytest.raises(SystemExit):
         devloop.main(["ps", "--nope"])
+
+
+def test_usage_counts_runs_in_a_window_and_warns_before_a_budget(monkeypatch, capsys):
+    import agents
+    import devloop
+    import handoffs
+    import loop
+    import usage
+    t0 = datetime.now().replace(microsecond=0)                                         # `usage list` reads the clock
+    monkeypatch.setitem(usage.CFG, "budgets", {"rev": {"limit": 5, "per": "5h"}, "gpu": {"limit": 30, "per": "7d", "warn": 0.5}})
+    monkeypatch.setitem(agents.CFG, "agents", {"rev": {"roles": ["reviewer"]}})
+    usage.add("rev", 1, "old", now=t0 - timedelta(hours=5, seconds=1))           # just outside the window
+    for i in range(4):
+        handoffs.send(f"r{i}", "rev", now=t0 - timedelta(hours=4))                  # each send counts one run
+    with pytest.raises(SystemExit):
+        handoffs.send("r0", "rev")                                                  # a refused send counts nothing
+    with monkeypatch.context() as m, pytest.raises(SystemExit, match="lock held"):
+        m.setattr(usage, "add", lambda *a, **k: (_ for _ in ()).throw(SystemExit("lock held")))
+        handoffs.send("r9", "rev", now=t0 - timedelta(hours=4))
+    assert "r9" not in handoffs.load()                                              # an uncounted send is not saved, so it can be retried
+    assert usage.used("rev", 5, t0) == 4
+    assert usage.report(t0) == [("gpu", 0, 30, "7d", "ok"), ("rev", 4, 5, "5h", "warn")]
+    assert usage.warnings(t0) == ["rev 4 of 5 in 5h (80%)"]
+    usage.add("gpu", 15, "kaggle run", now=t0)
+    assert usage.warnings(t0) == ["gpu 15 of 30 in 7d (50%)", "rev 4 of 5 in 5h (80%)"]  # exactly at its warn
+    usage.add("rev", 1, now=t0)
+    assert usage.report(t0)[1][4] == "over"
+    usage.add("misc", 2, now=t0)
+    devloop.main(["usage", "list"])
+    out = capsys.readouterr().out
+    assert "rev: 5 of 5 in 5h OVER" in out and "misc: 2 in the last 1d (no budget)" in out
+    r = loop.status(type("A", (), {"tasks": None})())
+    assert r["usage"] == ["gpu 15 of 30 in 7d (50%)", "rev 5 of 5 in 5h (100%) OVER"]
+    for bad in ([], {"x y": {"limit": 1, "per": "1d"}}, {"r": {"limit": 0, "per": "1d"}}, {"r": {"limit": 1, "per": "1"}},
+                {"r": {"limit": 1, "per": "1d", "warn": 2}}, {"r": {"limit": True, "per": "1d"}}, {"r": {"limit": float("inf"), "per": "1d"}},
+                {"r": {"limit": 1}}):
+        monkeypatch.setitem(usage.CFG, "budgets", bad)
+        with pytest.raises(ValueError, match="budgets"):
+            usage.budgets()
+    assert "error" in loop.status(type("A", (), {"tasks": None})())["usage"]
+    for _ in range(10):
+        usage.add("tenth", 0.1, now=t0)
+    monkeypatch.setitem(usage.CFG, "budgets", {"tenth": {"limit": 1, "per": "1d"}, "r": {"limit": 3, "per": "1d"}, "s": {"limit": 0.3333333, "per": "1d"}})
+    usage.add("r", 2.4, now=t0)
+    usage.add("s", 0.3333333, now=t0)
+    assert [x[4] for x in usage.report(t0)] == ["warn", "over", "over"]   # r at 2.4 of 3 is 80%; floats must not slip under
+    for argv in (["usage", "add"], ["usage", "add", "x", "-1"], ["usage", "add", "x", "inf"], ["usage", "nope"]):
+        with pytest.raises(SystemExit):
+            devloop.main(argv)
