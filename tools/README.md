@@ -25,6 +25,7 @@ the behaviour.
 | `memlint.py` | drift checks for memory files and the lint lists; ranks the lints that fit given files |
 | `learn.py` | the learning log: incidents, what each taught, lint hits, job timing |
 | `resume.py` | keeps claims in step with their sessions and resumes a session gone idle with work left |
+| `quality.py`, `buildreport.py`, `boundaries.py` | advisory baseline, shared report checks and import rules |
 | `codegraph.py` | import graph and git co-change for untangle |
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
 | `hooks.py`, `gitguard.py` | harness hooks and git hooks that enforce the hard rules |
@@ -263,11 +264,39 @@ for those, the agent itself waits in the background on what it needs (`eventlog.
 
 ## codegraph.py
 
-Imports (by `ast`, nothing runs) and co-change from the last `--commits` (400) commits. Reports hidden links (no
-import, changed together in >= 3 commits and >= 50% of the rarer file's changes), needless links (an import between
-files changed >= 3 times each but together in <= 25% of the rarer one's), volatile imports (a non-test module
-importing one that changes at least twice as often) and cycles. Cached in `.git/codegraph.json`, keyed by HEAD,
-`git status --porcelain` and the arguments, so a second edit to an already-dirty file can reuse a stale result.
+`python tools/codegraph.py . --paths tools extensions/orchestration-ext/tools --roots tools extensions/orchestration-ext/tools --json` scans Python imports and compares them with
+co-change over the last 400 commits by default. It reports hidden, needless and volatile links, cycles across all
+imports and eager cycles separately. Edges carry a phase (eager, deferred inside a function, or type-only under
+`TYPE_CHECKING`) and spelling (bare, package or relative). Explicit roots index targets beyond the scanned paths;
+plain scripts also look beside themselves. See `errors` for ambiguous roots or parse problems and `unresolved`
+for unknown imports. Static imports are estimates: dynamic imports, package side effects and runtime path edits
+are outside the model. Each invocation reads the current files.
+
+## quality.py
+
+From the checkout, `python -B tools/devloop.py quality . HEAD tools/quality.json ../comparison.json` writes a new
+report. Use trusted sources: this executes tests with your permissions. The profile selects directories (`paths`),
+Python search `roots`, pytest `tests`, generated file `outputs`, allowed external import names (`external`) and
+`policy`. Include the roots and all fixtures in paths. The supplied profile runs seven smoke tests, not the full suite, over the core and extension tools.
+
+The reference is a resolved Git commit with checkout filters. The candidate includes tracked files as they are on
+disk and nonignored new files, minus deletions. CRLF-only differences are listed separately. Each side runs twice in fresh directories with scratch home,
+config, logs and slots, an empty pytest configuration, local conftests, no plugin autoload and hash seed zero.
+The report records file and output hashes, interpreter and installed distribution fingerprints, test outcomes,
+warnings, public module function arguments, elapsed seconds and peak traced Python allocations (not process RAM).
+`changes.functions` compares non-test functions, methods and nested helpers by file and qualified name. It shows physical span,
+control decisions and deepest nesting, ignoring moves that only shift line numbers. Decisions count if/else-if,
+conditional expressions, loops, exception handlers and match cases, excluding nested definitions. Added and
+removed functions are separate entries. Use these as review prompts, not scores or blocking thresholds.
+This detects differences; it does not lock dependencies or reproduce an entire machine.
+
+`clean` concerns the selected checks and output bytes only. Inspect changes and architecture separately. A failed
+baseline, missing check, unstable repeats, timeout, execution error, incomplete scan or environment mismatch is
+not a clean comparison. Outcomes are advisory: read the JSON, not the process exit code. A malformed profile or
+existing output fails the command. `policy.allowed` maps source globs to permitted target globs; unmatched
+sources are unrestricted. Exceptions name an exact source, target and phase with a reason and an exclusive
+`until` date (local YYYY-MM-DD). The report separates new, inherited, resolved and waived edges, flags expired
+waivers still in use and compares eager cycle groups by membership. No hook enforces the report.
 
 ## skillcheck.py
 

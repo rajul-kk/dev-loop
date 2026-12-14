@@ -6,6 +6,7 @@ CLI: python devloop.py status [--tasks <tasks.json>] [--json]
                      | flags list | set <name> ... | clear <name> ...   (flags.py)
                      | tick                      (start dead daemons, run due periodic services: services.py)
                      | inbox [--json] | ps [--json] | usage ... | releases ...   (orchestration-ext extension: its SKILL.md)
+                     | quality REPO REF PROFILE OUTPUT  (advisory comparison of trusted pytest snapshots: quality.py)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
                      | <tool> [args]             (tools: agents, handoffs, services, install, skills, sessions, events, learn, slots, queue,
                                                   launch, receipts)
@@ -20,7 +21,7 @@ import flags  # noqa: E402
 import hooks  # noqa: E402
 import stackconfig
 
-TOOLS = {name: name for name in ("flags", "agents", "handoffs", "services", "install", "learn", "slots", "launch",
+TOOLS = {name: name for name in ("quality", "flags", "agents", "handoffs", "services", "install", "learn", "slots", "launch",
                                  "receipts")}
 EXT_TOOLS = ("inbox", "ps", "usage", "releases")  # the orchestration-ext extension; releases is machine-wide
 TOOLS.update(skills="skillcheck", sessions="resume", events="eventlog", queue="dispatch")
