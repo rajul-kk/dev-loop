@@ -125,6 +125,7 @@ def due(path, now=None, idle_min=None):
 def upkeep(path, running, now=None):
     """Renews a running session's claims, releases an ended idle one's expired claims; returns what it did."""
     at, did = (now or datetime.now()).astimezone(), []
+    fresh = None if now is None else at     # without an injected clock, claim and finish read it inside the lock
     for tid, v in taskgraph.load(path).items():
         st = taskgraph.claim_state(v, at)
         tr = transcript(st[1].rsplit(":", 1)[-1]) if st and ":" in st[1] else None
@@ -133,10 +134,10 @@ def upkeep(path, running, now=None):
         idle_h, alive = (at.timestamp() - tr.stat().st_mtime) / 3600, is_running(tr, running)
         try:
             if alive and idle_h < taskgraph.LEASE_H and datetime.fromisoformat(st[2]) - at < timedelta(hours=RENEW_H):
-                taskgraph.claim(path, tid, st[1], renew=True, at=at)
+                taskgraph.claim(path, tid, st[1], renew=True, at=fresh, attempt=v["claim"].get("attempt"))
                 did.append(f"renewed {tid} for {st[1]}")
             elif st[0] == "expired" and not alive and idle_h * 60 >= CFG["resume_idle_min"]:
-                taskgraph.finish(path, tid, "todo", st[1], at=at)
+                taskgraph.finish(path, tid, "todo", st[1], at=fresh, attempt=v["claim"].get("attempt"))
                 did.append(f"released {tid} from {st[1]}")
         except SystemExit as exc:   # the graph changed under us (another agent took the task)
             did.append(f"{tid}: {exc}")

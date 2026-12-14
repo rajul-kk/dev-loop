@@ -848,6 +848,21 @@ def test_upkeep_renews_live_sessions_claims_and_releases_ended_ones(graph, tmp_p
         timespec="seconds")
 
 
+def test_upkeep_renewal_reads_the_clock_inside_the_lock(graph, tmp_path, monkeypatch):
+    import resume
+    acct = tmp_path / "acct" / "projects" / "p"
+    acct.mkdir(parents=True)
+    monkeypatch.setitem(resume.CFG, "account_dirs", [str(tmp_path / "acct")])
+    (acct / "abcd1234-full.jsonl").write_text("{}", encoding="utf-8")
+    tasks = taskgraph.load(graph)
+    tasks["b"]["acceptance"] = {}
+    taskgraph.save(graph, tasks)
+    until = taskgraph.claim(graph, "b", "opus:abcd1234", 1 / 60)["until"]
+    monkeypatch.setattr(taskgraph, "now", lambda: datetime.now().astimezone() + timedelta(minutes=2))   # lock wait
+    assert "expired" in " ".join(resume.upkeep(graph, "claude --resume abcd1234-full"))
+    assert taskgraph.load(graph)["b"]["claim"]["until"] == until
+
+
 def test_resume_budget_and_a_finished_dependency_wakes_a_parked_session(graph, tmp_path, monkeypatch):
     import resume
     tr = tmp_path / "acct" / "projects" / "p" / "abcd1234-full-id.jsonl"

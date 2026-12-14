@@ -16,6 +16,7 @@ the behaviour.
 | `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift, usage warnings (extension) |
 | `ps.py` (extension) | one table of what runs: sessions and their claims, agents, open handoffs, jobs in slots, services |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
+| `evidence.py` | acceptance evidence: verifies a protected task's pinned manifest or build report for its attempt |
 | `slots.py` | job slots with a RAM budget |
 | `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
 | `launch.py` | run a command under a slot, detached, with a run id, pinned input files and its measured peak RAM |
@@ -41,10 +42,23 @@ The tools marked (extension) are in `extensions/orchestration-ext/tools/`, docum
 Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` are lists of ids or names.
 
 - **Ready:** a todo task whose deps are all done. A dropped dep blocks it until it is re-planned.
-- **Claims:** `claim` sets the task running with `{agent, at, until}` and is refused while another agent's claim is
-  live. `renew` extends your own; `done`, `drop` and `release` end it (with an agent named, recorded as `ended_by`). An expired claim can be taken over;
+- **Claims:** `claim` sets the task running with `{agent, attempt, at, until}` and is refused while another agent's
+  claim is live. The attempt id is new when the work changes hands or restarts after expiry. `renew` extends your own; `done`, `drop` and `release` end it (with an agent named, recorded as `ended_by`). An expired claim can be taken over;
   `check` lists it. Reviewers only read and never claim. Writes are atomic under a lock file. Each claim and renew
   is also an event-log line naming the graph, which is how `resume.py` finds every project's graph.
+- **Acceptance evidence:** a task with `acceptance` (set `{}` before claiming) is protected. Claim prints its
+  attempt id; `renew TASK AGENT HOURS ID`, `release`, `drop` and `done TASK AGENT ID` need that id. `renew`, `drop`
+  and `done` also need a live lease (after expiry, claim again for a new attempt); `release` works after expiry.
+  A trusted reviewer then sets `{"manifest": PATH, "pin": SHA256}` (numerical claim) or `{"report": PATH, "pin":
+  SHA256}` for a build report from `quality.py REPO REF PROFILE OUTPUT --task TASK --attempt ID`. A frozen report
+  (one with any of `checker`, `contracts` or `required_contracts`) also needs `checker`, `ref`, `author`, `review` and `review_pin` in the
+  policy for an independent review receipt; an ordinary report takes none of them. Paths are relative to the graph's folder and must
+  stay under it, spelled exactly. `done` runs `evidence.validate` outside the lock, then refuses if the task changed
+  meanwhile; any state but `valid` (`stale`, `unknown`, `failed`, `unsupported`) refuses completion. A manifest pins
+  each declared input's digest plus result, tests and review records bound to the task, attempt, command and
+  toolchain; numbers are parsed as exact decimals and the claim compared exactly within its tolerance. The graph and pins are trusted: this
+  catches stale or mismatched evidence, not a writer who controls both pin and evidence. Tasks without
+  `acceptance` keep the old rules.
 - **Order and parallelism:** `deps` chain tasks; `uses` lists what a task holds while running (`heavy`,
   `slot:medium`, `reviewer`, `file:<path>`). `plan [aid]` prints waves (wave 1 can start now; running tasks sit in
   wave 1), "free now" (wave-1 tasks that are todo and unclaimed), and tasks in one wave that share a resource and
