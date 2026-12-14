@@ -15,6 +15,7 @@ import dispatch  # noqa: E402
 import eventlog  # noqa: E402
 import flags  # noqa: E402
 import handoffs  # noqa: E402
+import stackconfig  # noqa: E402
 from stackconfig import CFG  # noqa: E402
 import memlint  # noqa: E402
 import services  # noqa: E402
@@ -22,7 +23,6 @@ import skillcheck
 import slots  # noqa: E402
 from stalelock import lock_held  # noqa: E402
 import taskgraph  # noqa: E402
-import usage  # noqa: E402
 
 TASKS = CFG["tasks"]
 SCHED = Path(os.environ.get("COMMIT_SCHEDULE", CFG["commit_schedule"]))
@@ -65,7 +65,7 @@ def machine_section(root=slots.ROOT, mem=slots.memory_gb, disk=disks):
         lines = owner.read_text(encoding="utf-8").splitlines() if owner.exists() else []
         heavy = next((ln[5:] for ln in lines if ln.startswith("job: ")), "held (no owner.txt)")[:100]
     return dict(free_gb=round(free, 1), total_gb=round(total, 1), heavy=heavy, disk_free_gb=disk(),
-                slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}" for h in slots.holders(root)],
+                slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}{slots.holder_label(h)}" for h in slots.holders(root, prune=False)],
                 queue=[f"{t['job']} {t['cls']} {t['ram_gb']} GB" for t in dispatch.waiting(root)])
 
 
@@ -95,13 +95,29 @@ def watches_section(sched=SCHED):
     return [dict(id=w["id"], state=f"fired {w['started']} pid {w.get('pid')}" if "started" in w else "armed") for w in ws]
 
 
-SECTIONS = [("flags", lambda a: flags.active()), ("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
+SECTIONS = [("flags", lambda a: flags_section(a)), ("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
             ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
             ("resume", lambda a: resume_section()), ("services", lambda a: sorted(services.view().items())),
             ("handoffs", lambda a: sorted(handoffs.pending().items())),
-            ("agents", lambda a: sorted(agents.downs().items())), ("usage", lambda a: usage.warnings())]
+            ("agents", lambda a: sorted(agents.downs().items())), ("usage", lambda a: usage_section(a))]
+
+
+def project(a):
+    return Path(a.tasks).parent if getattr(a, "tasks", None) else None
+
+
+def flags_section(a):
+    """Live flags; `away` only where the orchestration extension is on, since nothing else honours it."""
+    on = stackconfig.ext_on(project(a))
+    return [f for f in flags.active() if f["name"] != "away" or on]
+
+
+def usage_section(a):
+    """Budget warnings, from the orchestration extension, for an opted-in project only."""
+    import usage
+    return usage.warnings()
 
 
 def resume_section():
@@ -119,12 +135,15 @@ def learning_section():
 
 
 NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown only with their module installed
+EXT_SECTIONS = {"usage"}  # shown only in a project opted in to the orchestration extension
 
 
 def status(a):
     out = {}
     for name, fn in SECTIONS:
         if name in NEEDS and NEEDS[name] not in CFG["modules"]:
+            continue
+        if name in EXT_SECTIONS and not stackconfig.ext_on(project(a)):
             continue
         try:
             out[name] = fn(a)

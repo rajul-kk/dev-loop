@@ -8,14 +8,16 @@ import json
 import os
 import re
 import sys
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import agents
 import eventlog
 import flags
+import stackconfig
 import taskgraph
-import usage
+from stackconfig import CFG
 
 OPEN = ("sent", "replied")      # replied: back, not yet triaged
 NEXT = {"sent": ("replied", "quota", "failed"), "replied": ("triaged", "failed"), "failed": ("replied",)}
@@ -51,7 +53,10 @@ def state(h, now=None):
 
 def end_line(hid):
     """The line a brief ends with, so the recipient's finish wakes the sender."""
-    return f"python {Path(__file__).resolve().parent.as_posix()}/eventlog.py emit handoff-{hid} end findings=N"
+    script = (Path(CFG["tools_dir"]) / "eventlog.py").as_posix()
+    if " " in script:
+        script = f'"{script}"'
+    return f"python {script} emit handoff-{hid} end findings=N"
 
 
 def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None, graph=None):
@@ -67,8 +72,13 @@ def send(hid, agent, kind="review", task=None, due_min=45, note="", now=None, gr
 
     def add(doc):
         if hid in doc and doc[hid]["state"] in OPEN:
-            raise SystemExit(f"handoff {hid} is still {doc[hid]['state']}; mark it first or use a new id")
-        usage.add(agent, 1, hid, now)     # inside the ledger lock: a failed count leaves no saved handoff to block a retry
+            raise SystemExit(f"handoff {hid} is still {doc[hid]['state']}; use a new id")
+        if hid in doc:
+            raise SystemExit(f"handoff {hid} already used; use a new id")
+        h["attempt"] = uuid.uuid4().hex
+        if stackconfig.ext_on(Path(graph).parent if graph else None):
+            import usage
+            usage.add(agent, 1, hid, now, attempt=h["attempt"])
         doc[hid] = h
     _write(add)
     eventlog.emit(f"handoff-{hid}", "sent", agent=agent, kind=kind)

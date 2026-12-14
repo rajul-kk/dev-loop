@@ -1,6 +1,6 @@
 """Owner flags: a named state with a scope, a reason and an optional expiry, read by hooks and tools (README.md).
 
-CLI: python flags.py list | set <name> [--scope all|project:<name>|agent:<id, name or session> | --here] [--for 30m|8h|2d] [reason]
+CLI: python flags.py list | set <name> [--scope all|project:<absolute-folder>|agent:<id, name or session> | --here] [--for 30m|8h|2d] [reason]
                     | clear <name> [--scope ... | --here]     (--here: the project whose tasks.json is above the cwd)
                     | can <power> [--scope ...]               (exit 0 and the decisions.md tag if the owner is away, for all or the cwd's project, and granted it)
 """
@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import eventlog
+import stackconfig
 import taskgraph
 from stackconfig import CFG
 
@@ -25,15 +26,31 @@ def path():
 
 def project_scope(tasks_json):
     """The scope that names the project a tasks.json belongs to."""
-    return f"project:{Path(tasks_json).resolve().parent.name}"
+    return "project:" + Path(os.path.normcase(Path(tasks_json).resolve().parent)).as_posix()
+
+
+def pause_scopes(path):
+    # Legacy short pauses remain restrictive; never extend an old away grant to a namesake.
+    return ("all", project_scope(path), "project:" + Path(path).resolve().parent.name)
 
 
 def _load():
     try:
-        return json.loads(path().read_text(encoding="utf-8"))
+        doc = json.loads(path().read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            raise ValueError
+        for key, f in doc.items():
+            if not isinstance(f, dict) or not all(isinstance(f.get(k), str) for k in ("name", "scope", "reason", "t")):
+                raise ValueError
+            if key != f"{f['name']}|{scope(f['scope'])}" or not f["name"]:
+                raise ValueError
+            for stamp in ([f["t"]] if f["until"] is None else [f["t"], f["until"]]):
+                if datetime.fromisoformat(stamp).isoformat(timespec="seconds") != stamp or len(stamp) != 19:
+                    raise ValueError
+        return doc
     except FileNotFoundError:
         return {}
-    except ValueError:      # a damaged file still means the owner may have paused
+    except (ValueError, TypeError, KeyError, OSError, argparse.ArgumentTypeError):  # a damaged file still means the owner may have paused
         return {"pause|all": {"name": "pause", "scope": "all", "reason": f"{path().name} unreadable", "t": "?",
                               "until": None}}
 
@@ -51,10 +68,12 @@ def get(name, scopes=("all",), now=None, agent=None):
         f["scope"] in scopes or f["scope"].startswith("agent:") and f["scope"][6:] in ids)), None)
 
 
-def _write(change):
+def _write(change, recover=False):
     path().parent.mkdir(parents=True, exist_ok=True)
     with taskgraph.locked(path()):
         live = {f"{f['name']}|{f['scope']}": f for f in active()}
+        if any(f["t"] == "?" for f in live.values()) and not recover:
+            raise SystemExit("flags.json unreadable; repair it or explicitly clear pause all")
         change(live)
         taskgraph.write_atomic(path(), json.dumps(live, indent=1))
 
@@ -69,7 +88,7 @@ def set_flag(name, reason, scope="all", hours=None, now=None):
 
 
 def clear(name, scope="all"):
-    _write(lambda live: live.pop(f"{name}|{scope}", None))
+    _write(lambda live: live.pop(f"{name}|{scope}", None), recover=(name, scope) == ("pause", "all"))
     eventlog.emit("owner", "cleared", flag=name, scope=scope)
 
 
@@ -82,7 +101,9 @@ def powers():
 
 
 def can(power, scopes=("all",), now=None):
-    """The live `away` flag when the owner granted `power` for their absence, else None."""
+    """The live `away` flag when the owner granted `power` for their absence in an opted-in project, else None."""
+    if not stackconfig.ext_on():
+        return None
     f = get("away", scopes, now)
     return f if f and power in powers() else None
 
@@ -96,8 +117,10 @@ def hours(text):
 
 
 def scope(text):
+    if text.startswith("project:") and Path(text[8:]).is_absolute():
+        return project_scope(Path(text[8:]) / "tasks.json")
     if not re.fullmatch(r"all|(?:project|agent):\S+", text):
-        raise argparse.ArgumentTypeError(f"scope is all, project:<name> or agent:<name>, not {text!r}")
+        raise argparse.ArgumentTypeError(f"scope is all, project:<absolute-folder> or agent:<name>, not {text!r}")
     return text
 
 
@@ -123,13 +146,22 @@ def main(argv):
     a.scope = a.scope or "all"
     if a.cmd == "set" and a.name == "away" and a.scope.startswith("agent:"):
         ap.error("away is for all or a project: an agent has no owner questions of its own")
+    if a.cmd == "set" and a.name == "away" and not (stackconfig.ext_tools() and (
+            a.scope == "all" or stackconfig.ext_project(a.scope[8:]))):
+        ap.error('away needs the orchestration-ext extension and the project in "orchestration" in ~/.devstack.json')
+    if a.cmd == "set" and a.scope.startswith("project:") and not Path(a.scope[8:]).is_absolute():
+        ap.error("use --here or project:<absolute folder> to target one project")
     if a.cmd == "list":
         print("\n".join(map(describe, active())) or "no flags set")
     elif not a.name or a.cmd in ("clear", "can") and (a.reason or a.hours):
         ap.error(f"{a.cmd} takes one name" + (" and no reason or --for" if a.cmd != "set" else ""))
     elif a.cmd == "can":
         import hooks
-        scopes = {"all", a.scope} | ({project_scope(t)} if (t := hooks.project_tasks(os.getcwd(), default=False)) else set())
+        scopes = {"all"}
+        if t := hooks.project_tasks(os.getcwd(), default=False):
+            scopes.add(project_scope(t))
+        if a.scope not in scopes:
+            ap.error("can only checks the current project or all")
         try:
             f = can(a.name, tuple(scopes))
         except ValueError as e:
