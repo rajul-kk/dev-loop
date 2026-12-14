@@ -10,6 +10,7 @@ import uuid
 
 import eventlog
 import slots
+import taskgraph
 
 
 def _queue(root):
@@ -28,7 +29,7 @@ def _tickets(root):
 
 def _write(root, t):
     _queue(root).mkdir(parents=True, exist_ok=True)
-    (_queue(root) / f"{t['id']}.json").write_text(json.dumps(t), encoding="utf-8")
+    taskgraph.write_atomic(_queue(root) / f"{t['id']}.json", json.dumps(t))
 
 
 def request(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memory_gb):
@@ -37,8 +38,8 @@ def request(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memo
         return None, f"unknown class {cls}"
     if float(ram_gb) > mem()[0] - slots.OS_RESERVE_GB:
         return None, f"{ram_gb} GB is more than this machine can ever reserve"
-    t = dict(id=uuid.uuid4().hex[:8], job=job, cls=cls, ram_gb=float(ram_gb), expected_min=float(expected_min),
-             pid=int(pid))
+    t = {"id": uuid.uuid4().hex[:8], "job": job, "cls": cls, "ram_gb": float(ram_gb),
+         "expected_min": float(expected_min), "pid": int(pid)}
     with slots._Mutex(_queue(root)):
         # Windows clocks tick in milliseconds, so back-to-back requests could tie and fall to the random id
         t["t"] = max(time.time_ns(), max((x["t"] for x in _tickets(root)), default=0) + 1)
@@ -59,7 +60,11 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
             sid = slots.acquire(t["job"], t["cls"], t["ram_gb"], t["expected_min"], t["pid"], root=root, mem=mem,
                                 from_queue=True)[0]
             if sid:
-                _write(root, dict(t, sid=sid))
+                try:
+                    _write(root, dict(t, sid=sid))
+                except OSError:
+                    slots.release(sid, root=root, rc="1")
+                    raise
                 eventlog.emit(t["job"], "granted", slot=sid, ticket=t["id"])
                 granted.append((t["id"], sid))
                 continue
