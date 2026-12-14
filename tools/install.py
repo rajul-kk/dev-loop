@@ -183,10 +183,12 @@ def instructions_plan(cfg, root, modules=()):
 
 
 def lints_plan(cfg, root):
-    """The starter lints (`lints/`) copied into the memory folder, each only where that file is missing."""
+    """The starter lints (`lints/`) copied into a memory folder that has no `INDEX.md` yet."""
     memory = Path(cfg["memory_dir"])
+    if (memory / "INDEX.md").exists():
+        return []
     return [{"do": "write", "what": "lints", "path": str(memory / f.name), "text": f.read_text(encoding="utf-8")}
-            for f in sorted((root / "lints").glob("*.md")) if not (memory / f.name).exists()]
+            for f in sorted((root / "lints").glob("*.md"))]
 
 
 def setup_steps(steps, cfg, cfg_file, root):

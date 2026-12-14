@@ -729,22 +729,23 @@ def test_rollback_also_undoes_config_and_local(tmp_path):
     assert not cfg_file.exists() and (root / "LOCAL.md").read_text(encoding="utf-8") == "filled in by the owner"
 
 
-def test_starter_lints_seed_only_missing_files_and_roll_back(tmp_path):
+def test_starter_lints_seed_only_a_memory_folder_without_an_index_and_roll_back(tmp_path):
     import install
-    root, memory = tmp_path / "skills", tmp_path / "memory"
+    root, memory, mine = tmp_path / "skills", tmp_path / "memory", tmp_path / "mine"
     (root / "lints").mkdir(parents=True)
-    memory.mkdir()
+    mine.mkdir()
     for name in ("INDEX.md", "code-lints-io-shell.md"):
         (root / "lints" / name).write_text(f"starter {name}", encoding="utf-8")
-    (memory / "INDEX.md").write_text("mine", encoding="utf-8")
+    (mine / "INDEX.md").write_text("mine", encoding="utf-8")
+    assert install.lints_plan({"memory_dir": str(mine)}, root) == []
     steps = install.lints_plan({"memory_dir": str(memory)}, root)
-    assert [Path(s["path"]).name for s in steps] == ["code-lints-io-shell.md"]
+    assert sorted(Path(s["path"]).name for s in steps) == ["INDEX.md", "code-lints-io-shell.md"]
     rec = tmp_path / "rec.json"
     rec.write_text(json.dumps({"steps": install.apply(steps, tmp_path / "bk")}), encoding="utf-8")
     assert (memory / "code-lints-io-shell.md").read_text(encoding="utf-8") == "starter code-lints-io-shell.md"
     assert install.lints_plan({"memory_dir": str(memory)}, root) == []
     install.rollback(rec)
-    assert not (memory / "code-lints-io-shell.md").exists() and (memory / "INDEX.md").read_text(encoding="utf-8") == "mine"
+    assert not (memory / "INDEX.md").exists() and not (memory / "code-lints-io-shell.md").exists()
 
 
 # ---- stop and pre-compact hooks ----
