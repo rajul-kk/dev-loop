@@ -59,7 +59,7 @@ Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` ar
   stay under it, spelled exactly. `done` runs `evidence.validate` outside the lock, then refuses if the task changed
   meanwhile; any state but `valid` (`stale`, `unknown`, `failed`, `unsupported`) refuses completion. A manifest pins
   each declared input's digest plus result, tests and review records bound to the task, attempt, command and
-  toolchain; numbers are parsed as exact decimals and the claim compared exactly within its tolerance. The graph and pins are trusted: this
+  toolchain, and to its `run_id` when the manifest or a record names one; numbers are parsed as exact decimals and the claim compared exactly within its tolerance. The graph and pins are trusted: this
   catches stale or mismatched evidence, not a writer who controls both pin and evidence. Tasks without
   `acceptance` keep the old rules.
 - **Order and parallelism:** `deps` chain tasks; `uses` lists what a task holds while running (`heavy`,

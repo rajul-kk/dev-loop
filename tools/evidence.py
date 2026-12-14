@@ -76,6 +76,8 @@ def verify(root, manifest, pin, expected=None):
             record = records[role] = json.loads(data, parse_float=number)
             if any(record[k] != m[k] for k in ('task', 'attempt')):
                 return 'stale'
+            if record.get('run_id') != m.get('run_id'):
+                return 'stale'
             if record['subject'] != identity(m):
                 return 'stale'
             if record['status'] != 'passed':

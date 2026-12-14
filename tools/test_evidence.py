@@ -18,12 +18,12 @@ def write(path, obj):
     return c.digest(data)
 
 
-def evidence(root, attempt='1', claim=301, tolerance=0.01, value=301):
+def evidence(root, attempt='1', claim=301, tolerance=0.01, value=301, run_id='r1'):
     """Build a valid manifest under root, then verify it against each seeded fault; {fault: state}."""
     inputs = ['run.py', 'helper.py', 'profile.json']
     for name in inputs:
         (root / name).write_text('{}' if name.endswith('json') else 'x = 1')
-    run = {'task': 'demo', 'attempt': attempt}
+    run = {'task': 'demo', 'attempt': attempt, **({'run_id': run_id} if run_id else {})}
     m = dict(**run, command='python run.py', toolchain='v1', required=['check'], inputs=inputs,
              files=c.snapshot(root, inputs), case='a', field='peak', unit='K', claim=claim, tolerance=tolerance)
     record = dict(**run, status='passed', subject=c.identity(m))
@@ -48,9 +48,10 @@ def evidence(root, attempt='1', claim=301, tolerance=0.01, value=301):
         results['deleted:' + name] = c.verify(root, manifest, pin)
         path.write_bytes(raw)
     for key, value in {'case': 'b', 'field': 'mean', 'unit': 'C', 'claim': 302, 'command': 'other',
-                           'toolchain': 'v2', 'attempt': '2', 'tolerance': -1, 'claim-within-tolerance': 301.005}.items():
+                           'toolchain': 'v2', 'attempt': '2', 'run_id': 'r0', 'tolerance': -1, 'claim-within-tolerance': 301.005}.items():
         field = 'claim' if key == 'claim-within-tolerance' else key
         results[key] = c.verify(root, manifest, write(manifest, {**m, field: value}))
+    results['run_id-dropped'] = c.verify(root, manifest, write(manifest, {k: v for k, v in m.items() if k != 'run_id'}))
     edited = write(root / 'result.json', dict(records['result'], value=302))
     altered = dict(m, claim=302, files={**m['files'], 'result.json': edited})
     results['paired-edit'] = c.verify(root, manifest, write(manifest, altered))
@@ -79,9 +80,13 @@ def test_every_seeded_fault_is_refused_and_untouched_controls_pass(tmp_path):
         assert (states['changed:' + name], states['deleted:' + name]) == ('stale', 'unknown'), name
     claims = ('case', 'field', 'unit', 'claim')
     assert {k: states[k] for k in claims} == dict.fromkeys(claims, 'unsupported')
-    stale = ('command', 'toolchain', 'attempt', 'claim-within-tolerance', 'paired-edit', 'old-review')
+    stale = ('command', 'toolchain', 'attempt', 'run_id', 'run_id-dropped', 'claim-within-tolerance', 'paired-edit', 'old-review')
     assert {k: states[k] for k in stale} == dict.fromkeys(stale, 'stale')
     assert [states[k] for k in ('tests', 'review', 'result', 'tolerance')] == ['failed', 'failed', 'unknown', 'unknown']
+
+
+def test_evidence_without_any_run_id_still_verifies(tmp_path):
+    assert evidence(tmp_path, run_id=None)['intact'] == 'valid'
 
 
 @pytest.mark.parametrize('value, claim, tolerance, expected', [
