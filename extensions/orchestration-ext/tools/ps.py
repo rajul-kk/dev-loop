@@ -7,12 +7,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))  # the core tools
+
 import agents
 import flags
 import handoffs
 import resume
 import services
 import slots
+import stackconfig
 import taskgraph
 
 COLS = ("kind", "id", "project", "state", "detail")
@@ -28,9 +31,9 @@ def sessions(paths, now, running, open_handoffs):
                 held.setdefault(st[1], []).append(tid if st[0] == "live" else f"{tid} (expired)")
         for aid, tids in sorted(held.items()):
             tr = resume.transcript(aid.rsplit(":", 1)[-1]) if ":" in aid else None
-            state = ("no session here" if tr is None else "running" if tr.stem in running()
+            state = ("no session here" if tr is None else "running" if resume.is_running(tr, running())
                      else f"idle {round((now.timestamp() - tr.stat().st_mtime) / 60)} min")
-            if flags.get("pause", ("all", flags.project_scope(path)), now, aid):
+            if flags.get("pause", flags.pause_scopes(path), now, aid):
                 state += " PAUSED"
             graph = Path(path).resolve().as_posix()
             waits = [h for h, x in open_handoffs.items()
@@ -64,12 +67,13 @@ def rows(now=None):
     except Exception:  # noqa: BLE001  its own source below reports it
         open_handoffs = {}
     sources = [
-        ("sessions", lambda: sessions(resume.graphs(now), now, running, open_handoffs)),
+        ("sessions", lambda: sessions([p for p in resume.graphs(now) if stackconfig.ext_project(Path(p).parent)],
+                                      now, running, open_handoffs)),
         ("agents", lambda: agent_rows(now, open_handoffs)),
         ("handoffs", lambda: [("handoff", h, "", handoffs.state(x, now),
                                f"{x['agent']} {x['kind']}" + (f" for {x['task']}" if x.get("task") else ""))
                               for h, x in sorted(handoffs.load().items()) if x["state"] in handoffs.OPEN]),
-        ("jobs", lambda: [("job", h["job"], "", h.get("stale", "running"),
+        ("jobs", lambda: [("job", h["job"], "", h.get("stale", "overdue, reserved" if h.get("overdue") else "running"),
                            f"{h['cls']} slot {h['id']}, {h['ram_gb']:g} GB, since {h['start']}, expected {h['expected_min']:g} min")
                           for h in slots.holders(slots.ROOT, prune=False)]),
         ("services", lambda: [("service", n, "", s, "") for n, s in sorted(services.view(now).items())]),

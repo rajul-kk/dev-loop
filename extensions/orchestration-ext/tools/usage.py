@@ -9,6 +9,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))  # the core tools
+
 import eventlog
 import flags
 import taskgraph
@@ -23,11 +25,13 @@ def path():
     return Path(eventlog.LOG).with_name("usage.jsonl")
 
 
-def add(resource, amount=1, note="", now=None):
+def add(resource, amount=1, note="", now=None, *, attempt=None):
     """Append one use; the ledger is never rotated, so a budget's window always has its whole history."""
     if not re.fullmatch(r"\w[\w.-]*", resource) or not (amount > 0 and math.isfinite(amount)):
         raise SystemExit(f"usage add: a resource name (letters, digits, _ . -) and an amount above 0, not {resource!r} {amount!r}")
     rec = {"t": (now or datetime.now()).isoformat(timespec="seconds"), "resource": resource, "amount": amount, "note": note}
+    if attempt is not None:
+        rec["attempt"] = attempt
     path().parent.mkdir(parents=True, exist_ok=True)
     with taskgraph.locked(path()), open(path(), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec) + "\n")
@@ -38,7 +42,13 @@ def records():
         lines = path().read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return []
-    return [json.loads(ln) for ln in lines if ln.strip()]
+    rows = [json.loads(ln) for ln in lines if ln.strip()]
+    if not any("attempt" in r for r in rows):
+        return rows
+    # A journal append is committed only by the matching atomic handoff write.
+    import handoffs
+    doc = handoffs.load()
+    return [r for r in rows if "attempt" not in r or doc.get(r["note"], {}).get("attempt") == r["attempt"]]
 
 
 def used(resource, hours, now=None, recs=None):
