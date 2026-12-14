@@ -483,6 +483,32 @@ def test_install_links_skills_replaces_copies_and_rolls_back(tmp_path, monkeypat
     assert (root / "core" / "gate" / "SKILL.md").exists()               # rollback never touches the sources
 
 
+def test_install_hooks_use_its_own_python_and_dropping_a_module_unlinks_it(tmp_path):
+    import install
+    root, acct, cfg = _stack(tmp_path)
+    install.apply(install.skill_plan(cfg, cfg["modules"]) + install.hook_plan(cfg), tmp_path / "bk")
+    command = json.loads((acct / "settings.json").read_text(encoding="utf-8"))["hooks"]["Stop"][0]["hooks"][0]["command"]
+    assert command.replace('"', '').startswith(install.PY + " ")
+    assert install.PY in install.git_hook_text(tmp_path, "pre-commit")
+    install.make_link(acct / "skills" / "my-jobs", root / "modules" / "jobs")      # the owner's own alias stays
+    [step] = install.skill_plan(cfg, [])
+    assert (step["do"], Path(step["path"]).name) == ("unlink", "jobs")
+    install.apply([step], tmp_path / "bk")
+    assert not os.path.lexists(acct / "skills" / "jobs") and (root / "modules" / "jobs" / "SKILL.md").exists()
+    assert (acct / "skills" / "my-jobs" / "SKILL.md").exists()
+
+
+def test_install_modules_none_drops_every_module_from_the_cli(tmp_path, monkeypatch, capsys):
+    import install
+    root, acct, cfg = _stack(tmp_path)
+    install.apply(install.skill_plan(cfg, cfg["modules"]), tmp_path / "bk")
+    conf = tmp_path / "devstack.json"
+    conf.write_text(json.dumps(dict(cfg, commit_schedule=str(tmp_path / "none"), instruction_files=[])), encoding="utf-8")
+    monkeypatch.setenv("DEVSTACK_CONFIG", str(conf))
+    assert install.main(["--modules", "none"]) == 0
+    assert f"would unlink {acct / 'skills' / 'jobs'}" in capsys.readouterr().out
+
+
 def test_skillcheck_flags_unknown_module_and_missing_local(tmp_path):
     import skillcheck
     root, acct, cfg = _stack(tmp_path)
@@ -698,8 +724,27 @@ def test_rollback_also_undoes_config_and_local(tmp_path):
     assert (root / "LOCAL.md").read_text(encoding="utf-8") == "fill me"
     rec = tmp_path / "rec.json"
     rec.write_text(json.dumps({"steps": done}), encoding="utf-8")
+    (root / "LOCAL.md").write_text("filled in by the owner", encoding="utf-8")
     install.rollback(rec)
-    assert not cfg_file.exists() and not (root / "LOCAL.md").exists()
+    assert not cfg_file.exists() and (root / "LOCAL.md").read_text(encoding="utf-8") == "filled in by the owner"
+
+
+def test_starter_lints_seed_only_missing_files_and_roll_back(tmp_path):
+    import install
+    root, memory = tmp_path / "skills", tmp_path / "memory"
+    (root / "lints").mkdir(parents=True)
+    memory.mkdir()
+    for name in ("INDEX.md", "code-lints-io-shell.md"):
+        (root / "lints" / name).write_text(f"starter {name}", encoding="utf-8")
+    (memory / "INDEX.md").write_text("mine", encoding="utf-8")
+    steps = install.lints_plan({"memory_dir": str(memory)}, root)
+    assert [Path(s["path"]).name for s in steps] == ["code-lints-io-shell.md"]
+    rec = tmp_path / "rec.json"
+    rec.write_text(json.dumps({"steps": install.apply(steps, tmp_path / "bk")}), encoding="utf-8")
+    assert (memory / "code-lints-io-shell.md").read_text(encoding="utf-8") == "starter code-lints-io-shell.md"
+    assert install.lints_plan({"memory_dir": str(memory)}, root) == []
+    install.rollback(rec)
+    assert not (memory / "code-lints-io-shell.md").exists() and (memory / "INDEX.md").read_text(encoding="utf-8") == "mine"
 
 
 # ---- stop and pre-compact hooks ----

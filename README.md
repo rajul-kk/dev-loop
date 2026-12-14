@@ -11,6 +11,51 @@ stay in two untracked files (`LOCAL.md`, `~/.devstack.json`), so you can fork th
 
 The core assumes one agent; everything for more than one is an [add-on](#add-ons).
 
+## Quick start
+
+Needs git and Python 3.10+ (`python3` works too; the hooks use whichever interpreter ran the installer). Nothing
+changes until `--apply`; `--rollback` undoes it, keeping any file you have edited since.
+
+    git clone https://github.com/rajul-kk/dev-loop.git ~/.claude-shared-skills
+    cd ~/.claude-shared-skills
+    python tools/install.py                      # preview: the links, hooks, config and LOCAL.md it would write
+    python tools/install.py --apply              # core only; prints a rollback record
+    python tools/skillcheck.py                   # "skills ok" once untangle-codebase is in (below)
+
+- **One third-party skill** is not bundled: copy `untangle-codebase` from
+  [caldoai/skills](https://github.com/caldoai/skills) into `core/untangle-codebase/` ([Install](#install) step 4).
+  Until then `--apply` makes every change but exits 1, naming it; afterwards run `--apply` once more to link it.
+- **Which harness:** skills are linked into the harness folders that already exist (default `~/.claude/skills`). For
+  Codex or another harness, list its skill folder under `harness_skill_dirs` in `~/.devstack.json` first.
+- **Then** fill in the `LOCAL.md` the installer created from `LOCAL.example.md`, and tell your agent "use devloop" at
+  the start of a goal. The full steps, with a check for each, are under [Install](#install).
+
+### Or let your agent install it
+
+Paste this to your coding agent (Claude Code, Codex or any agent that runs shell commands):
+
+> Install dev-loop from https://github.com/rajul-kk/dev-loop for me, following its README "Install" section in
+> order. Run only the preview first and show me its output. Wait for my explicit yes before each of these: running
+> `--apply` (tell me which add-ons you will pass: `jobs`, `commit-queue`, `orchestration-ext`), installing any
+> third-party piece, and scheduling anything that runs on a timer. Ask me for every `LOCAL.md` and
+> `~/.devstack.json` value; never guess one. Keep the rollback record it prints and tell me its path. Finish by
+> running `tools/skillcheck.py` and `tools/devloop.py status` and show me both outputs.
+
+### What to turn on
+
+The core is always on. Each add-on is off until named in `--modules` and applied with `--apply`:
+
+| Layer | What it adds | Turn on | Turn off |
+|---|---|---|---|
+| Core (always) | the loop, gates, reviews, handoffs, task graph and claims, receipts, lint learning, hooks | `install.py --apply` | `install.py --rollback <record>` |
+| `jobs` | RAM slots, heavy lock, detached launches, remote notebook quota | `--modules jobs` | `--modules <the others>` |
+| `commit-queue` | paced commits and pushes; git hooks refuse hand commits in queued repos | `--modules commit-queue`, plus your own scheduler (`commit_schedule`) | `--modules <the others>`; a repo in `guard_skip` gets no new hooks (delete any already written) |
+| `orchestration-ext` | away mode, owner inbox and notifications, usage budgets, `ps`, staged tool releases | `--modules orchestration-ext`, then list each project folder under `orchestration` in `~/.devstack.json` | remove the folder from `orchestration` (staged `releases` stay machine-wide), or `--modules <the others>` |
+| Resume on a timer | idle sessions with work left are relaunched | `resume_cmd` plus `resume.py run` under `services` | empty `resume_cmd`: nothing is launched, claims still follow their sessions |
+
+`--modules` takes a comma-separated list, `all` or `none`; it is saved as `modules` in `~/.devstack.json`, so a plain
+`install.py --apply` later keeps the same set. A module left out of `--modules` has its skill links removed.
+
 ## What a long project needs, and where it lives
 
 | Over months, an agent tends to... | What the loop does about it | Where |
@@ -119,6 +164,7 @@ names a missing module, drop only its mechanism and keep the step (a gate is sti
 | `modules/` | the add-on skills: `jobs`, `commit-queue` |
 | `extensions/` | add-ons with their own tools and tests, on per project: `orchestration-ext` |
 | `tools/` | stdlib Python tools and their tests; what each does is in `tools/README.md` |
+| `studies/` | registrations of the studies that test the loop's own claims, committed before each scored run |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the harness tool for each verb the skills name. The skills never hold these values |
 
@@ -139,17 +185,17 @@ Written so a coding agent can follow it; each step says how to check it worked. 
 3. **Install and verify:**
 
         python tools/install.py --modules <list> --apply   # links skills, adds hooks, prints a rollback record
-        python tools/skillcheck.py                          # expect "skills ok"
+        python tools/skillcheck.py                          # "skills ok" after step 4; until then it names untangle-codebase
         python tools/devloop.py status
         python -m pytest -q tools/test_looptools.py
 
-   `python tools/install.py --rollback <record>` undoes it exactly. Then schedule `python tools/devloop.py tick`
+   `python tools/install.py --rollback <record>` undoes it, keeping any file changed since. Then schedule `python tools/devloop.py tick`
    every 15 minutes (Task Scheduler, cron or a systemd timer) and list your daemons and periodic commands, such as
    `resume.py run` every 15 minutes so claims follow their sessions, under `services` (`tools/README.md`,
    services.py); or schedule `resume.py run` itself.
 4. **Third-party pieces:** the ponytail plugin through the harness's plugin system (or its `SKILL.md` path in
    `LOCAL.md`'s Tools table); `untangle-codebase` from caldoai/skills copied to `core/untangle-codebase/`
-   (gitignored) with `disable-model-invocation: false`. Until then `skillcheck.py` reports it missing.
+   (gitignored) with `disable-model-invocation: false`. Then run `install.py --apply` again to link it; `skillcheck.py` reports "skills ok".
 5. **Fill in `LOCAL.md`** (copied from the template) with the owner, never by guessing: paths, repos and their
    test commands, owner rules in their own words with dates, agents, harness tools, machine and remote limits.
 

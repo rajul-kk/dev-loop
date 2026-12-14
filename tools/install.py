@@ -5,6 +5,7 @@
     python install.py --rollback REC  undo one recorded install
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ import skillcheck
 import stackconfig
 
 HERE = Path(__file__).resolve().parent
+PY = Path(sys.executable).as_posix()     # hooks run with the Python that ran the installer, not whatever `python` is
 STATE = Path.home() / ".devstack"
 HOOKS = [   # (event, matcher or None, hooks.py name, timeout s)
     ("SessionStart", None, "session", 20),
@@ -72,6 +74,10 @@ def skill_plan(cfg, modules):
                 if p.name not in want and os.path.lexists(p) and not p.exists() and \
                         str(root).lower() in os.path.realpath(p).lower():
                     steps.append({"do": "drop-dangling", "path": str(p), "old": os.path.realpath(p)})
+            for n, src in skillcheck.available(root).items():
+                p = h / n
+                if n not in want and skillcheck.is_link(p) and skillcheck.same_dir(p, src):
+                    steps.append({"do": "unlink", "path": str(p), "old": os.path.realpath(p)})
     return steps
 
 
@@ -80,8 +86,7 @@ def hooks_wanted(settings, tools=HERE):
     new = json.loads(json.dumps(settings))
     hooks = new.setdefault("hooks", {})
     for event, matcher, name, timeout in HOOKS:
-        script = (Path(tools) / "hooks.py").as_posix()
-        cmd = f'python "{script}" {name}' if " " in script else f"python {script} {name}"
+        cmd = " ".join(f'"{a}"' if " " in a else a for a in (PY, (Path(tools) / "hooks.py").as_posix(), name))
         entries = hooks.setdefault(event, [])
         mine = [e for e in entries if any(f"hooks.py {name}" in h.get("command", "").replace('"', '') for h in e.get("hooks", []))]
         entry = {"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]}
@@ -117,8 +122,9 @@ def hook_plan(cfg):
 
 def git_hook_text(tools, hook):
     return (f"#!/bin/sh\n# {gitguard.MARK} (written by install.py; edit the tool, not this file)\n"
-            f"command -v python >/dev/null 2>&1 || exit 0\n"
-            f"exec python \"{(Path(tools) / 'gitguard.py').as_posix()}\" {hook} \"$@\"\n")
+            f"PY=\"{PY}\"; [ -x \"$PY\" ] || PY=$(command -v python3 || command -v python) || "
+            f"{{ echo 'gitguard: no python found, hook not run' >&2; exit 0; }}\n"
+            f"exec \"$PY\" \"{(Path(tools) / 'gitguard.py').as_posix()}\" {hook} \"$@\"\n")
 
 
 def guard_plan(cfg):
@@ -176,6 +182,13 @@ def instructions_plan(cfg, root, modules=()):
     return steps
 
 
+def lints_plan(cfg, root):
+    """The starter lints (`lints/`) copied into the memory folder, each only where that file is missing."""
+    memory = Path(cfg["memory_dir"])
+    return [{"do": "write", "what": "lints", "path": str(memory / f.name), "text": f.read_text(encoding="utf-8")}
+            for f in sorted((root / "lints").glob("*.md")) if not (memory / f.name).exists()]
+
+
 def setup_steps(steps, cfg, cfg_file, root):
     """The config and LOCAL.md steps as ordinary recorded writes, so rollback undoes them too."""
     out = []
@@ -205,7 +218,7 @@ def apply(steps, backup):
                 backup.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(p), s["backup"])
             make_link(p, s["target"])
-        elif s["do"] == "drop-dangling":
+        elif s["do"] in ("unlink", "drop-dangling"):
             remove_link(p)
         elif s["do"] == "write":
             backup.mkdir(parents=True, exist_ok=True)
@@ -213,7 +226,9 @@ def apply(steps, backup):
                 s["backup"] = str(backup / f"{len(done):03d}-{p.parent.name}-{p.name}")
                 shutil.copy2(p, s["backup"])
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(s.pop("text"), encoding="utf-8", newline="\n")
+            text = s.pop("text")
+            p.write_text(text, encoding="utf-8", newline="\n")
+            s["sha"] = hashlib.sha256(text.encode()).hexdigest()
             if s["what"] == "githook":
                 p.chmod(0o755)
         done.append(s)
@@ -225,11 +240,14 @@ def rollback(record):
         p = Path(s["path"])
         if s["do"] in ("link", "relink", "replace-copy") and os.path.lexists(p):
             remove_link(p)
-        if s["do"] == "relink" or s["do"] == "drop-dangling":
+        if s["do"] in ("relink", "unlink", "drop-dangling"):
             make_link(p, s["old"])
         elif s["do"] == "replace-copy":
             shutil.move(s["backup"], str(p))
         elif s["do"] == "write":
+            if p.exists() and hashlib.sha256(p.read_bytes()).hexdigest() != s.get("sha"):
+                print("kept, changed since install or no digest in an older record:", p, s.get("backup", ""))
+                continue
             if "backup" in s:
                 shutil.copy2(s["backup"], p)
             else:
@@ -243,7 +261,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--rollback", metavar="RECORD")
-    ap.add_argument("--modules", help="comma-separated optional modules (default: the config's); 'all' for every one")
+    ap.add_argument("--modules", help="comma-separated optional modules (default: the config's); 'all' or 'none'")
     a = ap.parse_args(argv)
     if a.rollback:
         rollback(a.rollback)
@@ -254,11 +272,12 @@ def main(argv=None):
     modules = cfg["modules"]
     if a.modules:
         on_disk = [n for n, p in skillcheck.available(root).items() if p.parent.name != "core"]
-        modules = on_disk if a.modules == "all" else a.modules.split(",")
+        modules = on_disk if a.modules == "all" else [] if a.modules == "none" else a.modules.split(",")
         unknown = sorted(set(modules) - set(on_disk))
         if unknown:
             ap.error(f"unknown modules {unknown}; available: {on_disk}")
-    steps = skill_plan(cfg, modules) + hook_plan(cfg) + guard_plan(cfg) + instructions_plan(cfg, root, modules)
+    steps = (skill_plan(cfg, modules) + hook_plan(cfg) + guard_plan(cfg) + instructions_plan(cfg, root, modules)
+             + lints_plan(cfg, root))
     if not cfg_file.exists() or modules != cfg["modules"]:
         steps.insert(0, {"do": "config", "path": str(cfg_file), "modules": modules})
     if not (root / "LOCAL.md").exists() and (root / "LOCAL.example.md").exists():
