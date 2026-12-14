@@ -221,7 +221,7 @@ def session_pause(path, sid8):
     tasks = taskgraph.load(path)
     ids = {s[1] for v in tasks.values() if (s := taskgraph.claim_state(v))} | {v.get("ended_by") for v in tasks.values()}
     mine = sorted(a for a in ids if a and a.endswith(":" + sid8)) or [sid8]
-    return next((f for a in mine if (f := flags.get("pause", ("all", flags.project_scope(path)), agent=a))), None)
+    return next((f for a in mine if (f := flags.get("pause", flags.pause_scopes(path), agent=a))), None)
 
 
 def snapshot_path(tasks_path, sid8):

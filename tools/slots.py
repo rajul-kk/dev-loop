@@ -59,13 +59,14 @@ def pid_alive(pid):
             return True
         return True
     k = ctypes.windll.kernel32
+    k.OpenProcess.restype = ctypes.c_void_p
     h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
-        return False
+        return False if ctypes.GetLastError() == 87 else None  # invalid PID vs access denied
     code = ctypes.c_ulong()
-    k.GetExitCodeProcess(h, ctypes.byref(code))
-    k.CloseHandle(h)
-    return code.value == 259                             # STILL_ACTIVE
+    ok = k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code))
+    k.CloseHandle(ctypes.c_void_p(h))
+    return code.value == 259 if ok else None                             # STILL_ACTIVE
 
 
 class _Mutex:
@@ -104,7 +105,8 @@ def holders(root=ROOT, now=None, prune=True):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"slots: skipping unreadable holder {f.name}: {type(exc).__name__}: {exc}", file=sys.stderr)
             continue
-        if pid_alive(h.get("pid")) is False or too_old:
+        alive = pid_alive(h.get("pid"))
+        if alive is False or (too_old and not h.get("pid")):
             if not prune:
                 out.append({**h, "stale": "overdue" if too_old else "process gone"})
                 continue
@@ -117,8 +119,12 @@ def holders(root=ROOT, now=None, prune=True):
             if too_old:
                 _record_timing(h, now)    # overruns matter most to the estimates and never reach release
             continue
-        out.append(h)
+        out.append({**h, "overdue": True} if too_old else h)
     return out
+
+
+def holder_label(h):
+    return f" ({h['stale']})" if h.get("stale") else " (overdue, reserved)" if h.get("overdue") else ""
 
 
 def _drop_heavy_dir(root, sid):
@@ -208,8 +214,8 @@ def main(argv):
     if cmd == "status":
         total, free = memory_gb()
         print(f"RAM {free:.1f} of {total:.1f} GB free; heavy dir {'held' if (ROOT / 'heavy').exists() else 'free'}")
-        for h in holders():
-            print(f"  {h['id']} {h['cls']:6s} {h['ram_gb']:4.1f} GB  {h['job']}  since {h['start']}")
+        for h in holders(prune=False):
+            print(f"  {h['id']} {h['cls']:6s} {h['ram_gb']:4.1f} GB  {h['job']}  since {h['start']}{holder_label(h)}")
     elif cmd == "acquire":
         sid, why = acquire(argv[1], argv[2], float(argv[3]), float(argv[4]), int(argv[5]) if len(argv) > 5 else None)
         print(sid or f"refused: {why}")

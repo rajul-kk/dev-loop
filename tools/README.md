@@ -9,10 +9,12 @@ the behaviour.
 | `flags.py` | the owner's flags: named states with a scope and expiry (pause, and the ones built on it) |
 | `agents.py` | the agent registry: each agent's roles, best first, and its channel |
 | `handoffs.py` | the ledger of reviews, triage and work sent to other agents, until each is triaged or flagged |
-| `usage.py` | runs and units used per agent or resource, warned against the owner's budgets |
+| `usage.py` (extension) | runs and units used per agent or resource, warned against the owner's budgets |
+| `inbox.py` (extension) | owner tasks, questions and alerts; optional tick delivery |
+| `releases.py` (extension), `release_entry.py` | test a version, switch stable entry points, roll back |
 | `services.py` | the daemons and periodic commands this machine keeps running, and `tick`, which starts and runs them |
-| `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift, usage warnings |
-| `ps.py` | one table of what runs: sessions and their claims, agents, open handoffs, jobs in slots, services |
+| `loop.py` | one status call: tasks, jobs, machine, commit timer, watches, memory drift, usage warnings (extension) |
+| `ps.py` (extension) | one table of what runs: sessions and their claims, agents, open handoffs, jobs in slots, services |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `slots.py` | job slots with a RAM budget |
 | `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
@@ -29,6 +31,8 @@ the behaviour.
 | `install.py` | link skills and add hooks, with rollback |
 | `stackconfig.py` | per-machine settings over portable defaults |
 | `stalelock.py`, `container_done.py` | helpers |
+
+The tools marked (extension) are in `extensions/orchestration-ext/tools/`, documented in its [README](../extensions/orchestration-ext/tools/README.md); they work only where that extension is on.
 
 ## taskgraph.py
 
@@ -57,7 +61,8 @@ only if its class has a free slot, all reservations fit in physical RAM minus 4 
 peak plus a margin (`SLOTS_MARGIN_GB`, default 2; slots taken in the last 5 minutes count against free RAM, since
 their jobs may not have allocated yet), and, for medium, no heavy job runs while free RAM is under
 `SLOTS_MEDIUM_MIN_FREE_GB` (default 4). The folder is `SLOTS_DIR` or the config's `slots_dir`. Holders are files in
-`slots/<id>.json`; one whose pid exited or that ran past twice its expected time is dropped. A heavy slot also
+`slots/<id>.json`; admission drops a holder whose PID exited, or a PID-less holder after twice its estimate.
+A live or inaccessible PID stays reserved even when overdue. Status views mark stale and overdue holders without deleting them. A heavy slot also
 creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
 
 ## dispatch.py
@@ -111,31 +116,15 @@ task marked done or dropped, in any graph). `--since <local ISO time>` ignores e
 launches. Run it as a background command and Claude Code wakes the session when it exits. `launch.py` and
 `with_slot.sh` log `end rc=<code>` themselves, so a slot job needs no one watching.
 
-## ps.py
-
-`devloop.py ps [--json]`: one row per thing that runs, across every project `resume.py` finds (the config's
-`tasks.json`, each one claimed in the event log, each one a recent session worked in). Columns: kind, id, project,
-state, detail.
-
-| Kind | Rows | State |
-|---|---|---|
-| `session` | each agent id holding claims, with a transcript here | `running` (its id is in a running command line), or `idle <n> min` since its transcript last changed; `PAUSED` when a pause covers it |
-| `claim` | claims whose holder has no session here (a delegated thread, another machine) | `no session here` |
-| `agent` | each registry agent; detail: roles, channel, its open handoffs | `in service` or `down until <t>`; `PAUSED` |
-| `handoff` | each one sent or replied | `sent`, `expired`, `replied` |
-| `job` | each slot holder | `running`, or `overdue` / `process gone` for a stale one, shown, not removed |
-| `service` | each entry in `services` | as `services list` |
-
-A session row names the open handoffs sent for tasks it holds in that graph ("waits on"). It only reads: stale slot holders are left for
-`slots.py` to clear, and one broken source gives one `error` row without hiding the others.
-
 ## flags.py
 
-The owner's standing instructions as data: each flag has a name, a scope (`all`, `project:<folder holding the
-tasks.json>`, `agent:<x>`), a reason, the time set and an optional expiry (`--for 30m|8h|2d`); `--here` names the project whose `tasks.json` is above the current folder. They live in
+The owner's standing instructions as data: each flag has a name, a scope (`all`, `project:<absolute folder holding tasks.json>`, `agent:<x>`), a reason, the time set and an optional expiry (`--for 30m|8h|2d`); `--here` binds to the resolved folder of the nearest `tasks.json` above the current folder.
+Use `--here` or `--scope project:<absolute-folder>` for a project grant. `can` refuses another project's scope.
+Legacy short project names still match existing pauses in all same-named folders. Reissue old short-name away grants with `--here`;
+clear old flags by their original scope. They live in
 `flags.json` beside the event log (not in the log, which rotates), written atomically under a lock; each set and
 clear is also an `owner` event. Expiry is checked wherever a flag is read, so nothing has to run to end one. A
-damaged file reads as a pause of everything until the owner clears it. `loop.py status` lists every live flag,
+damaged file reads as a pause of everything. Repair it or explicitly clear the global pause to reset it; other writes are refused. `loop.py status` lists every live flag,
 a pause first as a PAUSED line. `agent:<x>` covers an agent id `<name>:<session>` when `<x>` is the whole id or
 either part, and a registry agent of that name; `away` takes no agent scope (an agent has no owner questions of
 its own).
@@ -143,7 +132,7 @@ its own).
 | Flag | Read by | Effect |
 |---|---|---|
 | `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, `agents.py for`, `handoffs.py send`, `ps.py`, the status block | sessions in its scope may stop, none is resumed; a registry agent paused by name or by a pause of `all` gets no new handoff and `for <role>` skips it (a project pause leaves agents alone); running and queued jobs are not touched |
-| `away` (`devloop.py away`, `back`) | `flags.py can <power>`, the status block | the owner is away: in its scope an agent may take the owner decisions named in `away_powers` in `~/.devstack.json` (empty by default, so none), tagging each `decisions.md` row with the line `can` prints; any other owner question goes in `handoff.md` and the agent works on |
+| `away` (`devloop.py away`, `back`; extension) | `flags.py can <power>`, the status block | only in a project opted in to `orchestration-ext`; the owner is away: in its scope an agent may take the owner decisions named in `away_powers` in `~/.devstack.json` (empty by default, so none), tagging each `decisions.md` row with the line `can` prints; any other owner question goes in `handoff.md` and the agent works on |
 
 ## agents.py
 
@@ -167,21 +156,9 @@ that project's task. The sender records each state; the recipient only runs the 
 yet triaged), `quota` or `failed`; `replied`, then `triaged` or `failed`; `failed`, then `replied` (a late reply); each with a note, and `mark` refuses any
 other step; a `sent` one past its due time (`--due`, 45 minutes by
 default) reads as `expired`, computed when read, so nothing has to run to expire it. `send` refuses an agent missing
-from the registry, an id with characters other than letters, digits, `_`, `.` and `-`, and an id still sent or
-replied. `wait <id> ...` returns at once for one already marked, and otherwise when each has an end
+from the registry, an id with characters other than letters, digits, `_`, `.` and `-`, and any previously used id, including completed or failed ones. Use a fresh id for each retry. `wait <id> ...` returns at once for one already marked, and otherwise when each has an end
 event since it was sent, or when the last falls due. `list` shows the open ones (`--all`: every one); the status block lists them,
-an expired one as EXPIRED. Each accepted `send` also counts one run for that agent in `usage.py`.
-
-## usage.py
-
-`usage.jsonl` beside the event log: one line per use (time, resource, amount, note), appended under a lock and
-never rotated, so a budget's window always has its whole history. `handoffs.py send` adds one run per handoff;
-`usage add <resource> [amount [note]]` records anything else (GPU hours, a paid run). `budgets` in
-`~/.devstack.json` (`{"<resource>": {"limit": 30, "per": "7d", "warn": 0.8}}`, none by default) sets a limit per
-rolling window; `usage list` shows each budget's use and level (WARN at `warn` of the limit, OVER at it) and any
-resource with no budget over the last day; the status block shows a `usage:` line only for budgets at WARN or OVER,
-or a bad `budgets` entry. Budgets only warn: nothing is refused. A run count is a proxy for a provider's quota, not a
-reading of it.
+an expired one as EXPIRED. In a project opted in to `orchestration-ext`, each accepted `send` also counts one run for that agent in `usage.py`.
 
 ## services.py
 
@@ -247,6 +224,15 @@ It watches every project, with no list to keep: the graphs are the config's `tas
 log's `taskgraph` claim and renew events (`taskgraph.py claim` writes one, with the graph's full path), and the
 nearest `tasks.json` above the last `cwd` of each transcript written in the last 3 days. `check` and `run` take one
 `tasks.json` to look at that graph only.
+
+`resume-state.json` beside the event log keeps ordered park/wake state and launch reservations under one lock.
+On first use it imports events still available in the current and previous logs. A failed spawn releases its reservation;
+a crash between reservation and launch conservatively consumes capacity until expiry.
+
+For another harness, `session_adapter` can name an absolute path to an owner-supplied Python file. Its `transcripts(prefix)`
+returns activity file paths for matching session ids (empty prefix: all); modification time measures activity.
+`identity(path)` returns `(full_id, cwd, account)` as strings and `running()` returns a collection of live full ids.
+The adapter replaces the default file layout and process-name check for discovery, claims, resume and `ps`.
 
 A session is due when it claimed or ended a task in the graph, still holds one or has free agent tasks, its
 transcript (`projects/*/<session id>.jsonl` under each of `account_dirs`) has been idle `resume_idle_min` (30)
