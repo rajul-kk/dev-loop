@@ -26,7 +26,8 @@ the one that governs a step before acting, and before reporting done check the w
 3. Before a todo goal, grep `context.md`, `context-archive.md`, `decisions.md`, the repo and its history (and the
    commit queue, if installed) for its number and keywords; finish what exists instead of redoing it.
 4. **Claim the task** before working on it (`orchestration`: Claims). Delegated work, reviews by other agents,
-   the owner's pause and away, and background services: `orchestration`.
+   the owner's pause, and background services: `orchestration`. Away mode, the owner inbox, usage budgets, `ps`
+   and staged releases, only in a project opted in under `orchestration` in `~/.devstack.json`: `orchestration-ext`.
 5. Re-read this skill at each goal start, after compaction, and before reporting a goal done.
 
 ## Goals
@@ -68,7 +69,7 @@ the one that governs a step before acting, and before reporting done check the w
 - Autonomy: act on my own recommendation and keep looping. Ask only for owner decisions: pass bars (unless
   delegated: `gate`), licences, assessed writing, outward-facing actions (issues, emails, PRs, publishing), paid or
   quota compute beyond approved runs, deleting their files, changes to their setup. While the status block shows AWAY
-  for my scope, `orchestration` says which of these I may decide and where the rest go.
+  for my scope, `orchestration-ext` says which of these I may decide and where the rest go.
 
 ## The loop (every change; no step skipped or shortened; the report says which ran)
 

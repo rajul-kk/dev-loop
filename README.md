@@ -54,22 +54,23 @@ tasks that have drifted apart.
    state snapshot beside the handoff. A session waiting on jobs runs `eventlog.py wait` in the background and is
    woken when they finish; one that goes idle with work left can be resumed by `resume.py` on a timer (opt-in).
 
-**Pausing.** `python tools/devloop.py pause [--here | --scope project:<name>] [--for 8h] [reason]` is the owner's switch,
+**Project scope.** Use `--here` or `--scope project:<absolute-folder>` for one project. Existing short-name pauses remain in force until cleared by their original scope. Reissue any old project away grant with `--here`.
+
+**Pausing.** `python tools/devloop.py pause [--here | --scope project:<absolute-folder>] [--for 8h] [reason]` is the owner's switch,
 for everything or one project (the folder holding its `tasks.json`), optionally for a set time: the Stop hook lets
 those sessions stop, `resume.py` launches none of them (it still keeps claims), and the status block tells each agent
 to finish the step in hand, write the handoff, claim nothing new and stop. Running jobs carry on and queued jobs
 still get their slots. `devloop.py unpause [--scope ...]` lifts it. Pressing Esc still interrupts one session; the
 pause stops the loop starting it again. The pause is one of the owner's flags (`flags.py`): a named state with a
-scope (`all`, `project:<name>`, `agent:<id or name>`), a reason and an optional expiry, which other tools read the same way.
-`devloop.py away [--here] [--for 3d] [reason]` and `back` are another: while away, agents in its scope take the owner
-decisions listed in `away_powers` in `~/.devstack.json` (none by default) and tag each in `decisions.md`. `budgets` there (none by default) sets a run or unit limit per
-agent or resource over a rolling window; `usage.py` counts each handoff as one run and the status block warns near a limit.
+scope (`all`, `project:<absolute-folder>`, `agent:<id or name>`), a reason and an optional expiry, which other tools read the same way.
 How agents use all of this (controls, claims, other agents, handoffs, services and the tick) is one skill,
-`orchestration`.
+`orchestration`. Away mode, the owner inbox, usage budgets, `ps` and staged releases are the opt-in
+[orchestration extension](#add-ons).
 
-**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `away`, `back`, `flags`, `tick`, `ps`, every `taskgraph.py` verb
+**One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, `tick`, every `taskgraph.py` verb
 (`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `handoffs`, `services`, `install`, `skills`, `sessions`
-(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`, `usage`.
+(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`; with the extension also `away`, `back`,
+`inbox`, `ps`, `usage` and `releases`.
 
 ## The loop
 
@@ -99,9 +100,14 @@ pass (fresh context where the harness allows, reading callers and tests), record
 | shared machine | RAM slots and a heavy lock so parallel jobs don't overload one laptop or kill each other; detached launches pinned to the files they run, sized by learned peak RAM | `jobs`, `slots.py`, `launch.py` |
 | remote compute | quota-limited notebooks (manifests, dispatch order, polling) | `jobs` |
 | paced commits | a queue and scheduler that release commits at a human pace; no hand commits or pushes | `commit-queue`, `gitguard.py` |
+| orchestration extension | owner away mode with delegated powers, an owner inbox with notifications, usage budgets, the `ps` view, staged tool releases and the control-flow analysis; on per project (below) | `orchestration-ext` (`extensions/orchestration-ext/`) |
+
+The orchestration extension has two switches: the machine installs it (`install.py --modules ...,orchestration-ext`),
+then each project that wants it is listed in `orchestration` in `~/.devstack.json` (absolute folders). Elsewhere
+its commands refuse, `away` grants nothing and the status block shows no AWAY or usage line.
 
 I run all of them (one main agent that alone commits, a second model reviewing every round, a third for triage,
-T3 Code running them side by side), but none is needed. A module's always-on rules (`modules/<name>/ALWAYS.md`)
+T3 Code running them side by side), but none is needed. A module's always-on rules (`<module folder>/ALWAYS.md`)
 are installed only with it, and the status block shows the commit timer only with `commit-queue`. Where a skill
 names a missing module, drop only its mechanism and keep the step (a gate is still registered before its one run).
 
@@ -111,6 +117,7 @@ names a missing module, drop only its mechanism and keep the step (a gate is sti
 |---|---|
 | `core/` | the skills every install gets: `devloop` (router, with `untangle.md` and `docs-update.md`), `review-round`, `orchestration`, `gate`, `handoff`, `pr`, `explain` |
 | `modules/` | the add-on skills: `jobs`, `commit-queue` |
+| `extensions/` | add-ons with their own tools and tests, on per project: `orchestration-ext` |
 | `tools/` | stdlib Python tools and their tests; what each does is in `tools/README.md` |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the harness tool for each verb the skills name. The skills never hold these values |
@@ -147,6 +154,15 @@ Written so a coding agent can follow it; each step says how to check it worked. 
    test commands, owner rules in their own words with dates, agents, harness tools, machine and remote limits.
 
 Then start a session and say "use devloop" at the start of a goal.
+
+## Owner inbox and tool updates (orchestration extension)
+
+`python tools/devloop.py inbox` shows ready owner tasks, `Owner: ` lines in project handoffs, expired delegations
+and budget alerts for the opted-in projects. Delivery is off by default. Configure `notify` and optional
+`quiet_hours` to have the scheduled tick send new alerts. For reversible updates, `devloop.py releases` tests a
+snapshot of the core tools before activation and keeps the previous version available for rollback. See
+[setup and recovery](extensions/orchestration-ext/tools/README.md#releasespy) and the
+[control-flow audit](extensions/orchestration-ext/tools/architecture.md).
 
 ## What enforces what
 

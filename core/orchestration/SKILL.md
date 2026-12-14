@@ -1,6 +1,6 @@
 ---
 name: orchestration
-description: The orchestration layer over the dev loop - the owner's controls (pause, away), the status block, task claims, the agent registry and agent availability (quota failover), handing reviews and work to other agents (brief, wait, triage, tally), and background services kept alive by one tick (commit timer, resume). Use whenever steering sessions, sending a review, triage or work to another agent, handling a quota or failed run, or starting, checking or wiring a background service.
+description: The orchestration layer over the dev loop - the owner's pause, the status block, task claims, the agent registry and agent availability (quota failover), handing reviews and work to other agents (brief, wait, triage, tally), and background services kept alive by one tick (commit timer, resume). Use whenever steering sessions, sending a review, triage or work to another agent, handling a quota or failed run, or starting, checking or wiring a background service. Away mode, the owner inbox, usage budgets, ps and staged releases are the opt-in orchestration-ext.
 ---
 
 # Orchestration
@@ -14,9 +14,9 @@ never in a skill or in code.
 | Primitive | Holds | Rule |
 |---|---|---|
 | event log (`eventlog.py`) | wake-ups: a job ended, a handoff ended, a flag changed | never the record of a fact; it rotates |
-| state files beside the log | `flags.json`, `agents-state.json`, `handoffs.json`, `services.json`, `usage.jsonl` (never rotated); claims live in each `tasks.json` | locked JSON, written atomically; expiry is computed when read |
-| registries in `~/.devstack.json` | `agents`, `services`, `away_powers`, `budgets` | owner-edited, checked at every level; a change is the owner's setup change |
-| views | the status block (`devloop.py status`), `devloop.py ps` (one row per session, claim, agent, handoff, job, service), each tool's `list` | change nothing they show; the status block's upkeep records new incidents for `learn.py` and clears dead slot holders |
+| state files beside the log | `flags.json`, `agents-state.json`, `handoffs.json`, `services.json`, `resume-state.json` (never rotated); claims live in each `tasks.json` | locked JSON, written atomically; expiry is computed when read |
+| registries in `~/.devstack.json` | `agents`, `services` | owner-edited, checked at every level; a change is the owner's setup change |
+| views | the status block (`devloop.py status`), each tool's `list` | change nothing they show; the status block's upkeep records new incidents for `learn.py` and leaves slot cleanup to admission |
 | one tick | `devloop.py tick`, run by the OS every 15 minutes (or the shortest `every_min`) | starts what is down and runs what is due; nothing else needs a scheduler |
 
 ## The owner's controls
@@ -25,16 +25,15 @@ Owner-only: I never set, clear or extend these unless the owner asks in this ses
 
 | Command | Effect on me in its scope |
 |---|---|
-| `pause [--here \| --scope project:<name> \| agent:<x>] [--for 8h] [reason]`, `unpause` | Status shows PAUSED: finish the step in hand, write the handoff, claim nothing new, stop. The Stop hook lets me stop and `resume.py` launches nothing; jobs carry on |
-| `away [--here \| --scope ...] [--for 3d] [reason]`, `back` | Status shows AWAY and the granted powers. For an owner decision, `flags.py can <power>` (run in the project): yes, I decide by my recommendation and tag the `decisions.md` row with the line it prints; no, the question goes in `handoff.md` and I work another task |
+| `pause [--here \| --scope project:<absolute-folder> \| agent:<x>] [--for 8h] [reason]`, `unpause` | Status shows PAUSED: finish the step in hand, write the handoff, claim nothing new, stop. The Stop hook lets me stop and `resume.py` launches nothing; jobs carry on |
 | `flags set\|clear <name> ...` | any other standing instruction a tool reads the same way |
 
-`agent:<x>` pauses by agent: one session by its id (`<name>:<session>`, as `ps` shows) or its session part, every
+`agent:<x>` pauses by agent: one session by its id (`<name>:<session>`) or its session part, every
 session claiming as `<name>` by the name alone, or a registry agent, which then gets no new handoff and is skipped by `agents for` (as is every agent while `all` is
-paused). `away` has no agent scope.
+paused).
 
-The powers granted while away are `away_powers` in `~/.devstack.json` (none by default). What they are is the
-owner's call; never add one.
+A project listed under `orchestration` in `~/.devstack.json`, on a machine with the extension installed, also has
+away mode, the owner inbox, usage budgets, `ps` and staged releases: `orchestration-ext`. Elsewhere they refuse.
 
 ## The status block
 
@@ -42,10 +41,9 @@ Read it at session start and at each loop step (`devloop.py status`, also printe
 
 | Line | Act on it |
 |---|---|
-| PAUSED / AWAY | as above |
+| PAUSED | as above (AWAY and usage lines: `orchestration-ext`) |
 | tasks: next, running, HASH | claim the next free task; break a hashed ambition into goals (`devloop`) |
 | handoffs | read each reply and record it (below); an EXPIRED one: read the thread, then `mark ... failed` or resend |
-| usage | a budget at WARN or OVER (`devloop.py usage list`): prefer another agent or resource for new work, and tell the owner at OVER; budgets warn only, so nothing stops by itself |
 | agents down | they are skipped by `agents for <role>` until the time shown; nothing to do |
 | services | a `down` daemon or a `due` periodic: the next tick handles it; still there after 15 minutes: `tick` by hand, then check its log |
 | resume due | a session idle with work left; `resume.py run` launches it if `resume_cmd` is set |
@@ -83,7 +81,7 @@ over its context: say so to the owner (a compact is theirs to run on a shared th
 ## Handing work to another agent
 
 1. Read the thread's tail first if this session hasn't, so the brief doesn't repeat or contradict it.
-2. Record it: `devloop.py handoffs send <id> <agent> [--kind review|triage|work] [--task <id>] [--due 45m]`. It
+2. Pick a fresh id for every attempt, including retries. Record it: `devloop.py handoffs send <id> <agent> [--kind review|triage|work] [--task <id>] [--due 45m]`. It
    prints the line the brief ends with; the recipient runs it when done.
 3. Send the full brief below, ending with that line, on the agent's channel (a shared thread: queue, never a fresh
    context; LOCAL's channel note says which). Each message stands alone: the other agent has no memory of this session.
