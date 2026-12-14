@@ -1,8 +1,9 @@
 """Task graph for the agent loop: order, claims, waves and ambitions (tasks.json format: README.md).
 
 CLI: python taskgraph.py <tasks.json> next | blocked | check | claims | plan [aid]
-                         | claim <id> <agent> [hours=4] | renew <id> <agent> [hours=4] | release <id> <agent>
-                         | done <id> [agent] | drop <id> [agent] | start <id>
+                         | claim <id> <agent> [hours=4] | renew <id> <agent> [hours=4] [attempt]
+                         | release <id> <agent> [attempt] | done <id> [agent] [attempt] | drop <id> [agent] [attempt]
+                         | start <id>
                          | ambitions | ambition <aid> <high|medium|low> [what] | retire <aid> <why> | serve <id> <aid>
                          | goals <goals.md>
 """
@@ -11,6 +12,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -132,7 +134,11 @@ class locked:
                     continue
                 if time.monotonic() > end:
                     raise SystemExit(f"{self.lock} is held; try again") from None
-                time.sleep(0.1)
+            except PermissionError:
+                # Windows reports a lock file pending deletion as access denied.
+                if os.name != "nt" or time.monotonic() > end:
+                    raise
+            time.sleep(0.1)
 
     def __exit__(self, *_):
         self.lock.unlink(missing_ok=True)
@@ -151,10 +157,10 @@ def claim_state(task, at=None):
     return ("live" if until > (at or now()) else "expired", c["agent"], c["until"])
 
 
-def claim(path, tid, agent, hours=LEASE_H, renew=False, at=None):
+def claim(path, tid, agent, hours=LEASE_H, renew=False, at=None, attempt=None):
     """Claim (or renew) a task for `agent`; returns the claim. Refused while another agent's claim is live."""
-    at = at or now()
     with locked(path):
+        at = at or now()
         tasks = load(path)
         if tid not in tasks:
             raise SystemExit(f"no task {tid}")
@@ -163,11 +169,20 @@ def claim(path, tid, agent, hours=LEASE_H, renew=False, at=None):
             raise SystemExit(f"{tid} is claimed by {st[1]} until {st[2]}; review it read-only or wait")
         if renew and not (st and st[1] == agent):
             raise SystemExit(f"{tid} is not claimed by {agent}")
+        if "acceptance" in t and st and st[0] == "live" and not renew:
+            raise SystemExit(f"{tid} is already claimed; renew the current attempt")
+        if "acceptance" in t and renew:
+            if st[0] != "live":
+                raise SystemExit(f"{tid}: lease expired; claim again for a new attempt")
+            check_attempt(t, attempt)
+        # a new attempt token only when the work changes hands or restarts after expiry
+        token = t["claim"].get("attempt") if st and (renew or st[0] == "live") else None
         if t.get("status") in ("done", "dropped"):
             raise SystemExit(f"{tid} is {t['status']}")
         t["status"] = "running"
-        t["claim"] = {"agent": agent, "at": (t.get("claim", {}).get("at") if renew else None) or at.isoformat(
-            timespec="seconds"), "until": (at + timedelta(hours=float(hours))).isoformat(timespec="seconds")}
+        since = (t.get("claim", {}).get("at") if renew else None) or at.isoformat(timespec="seconds")
+        t["claim"] = {"agent": agent, "attempt": token or uuid.uuid4().hex, "at": since,
+                      "until": (at + timedelta(hours=float(hours))).isoformat(timespec="seconds")}
         if st and st[0] == "expired" and st[1] != agent:
             t["claim"]["took_over_from"] = st[1]
         save(path, tasks)
@@ -176,17 +191,49 @@ def claim(path, tid, agent, hours=LEASE_H, renew=False, at=None):
     return t["claim"]
 
 
-def finish(path, tid, status, agent=None, at=None):
-    """Set done / dropped / todo (release) and end the claim; an agent may not finish another's live claim."""
+def check_attempt(task, attempt):
+    if (task.get("claim") or {}).get("attempt") != attempt or not attempt:
+        raise SystemExit("missing or stale attempt; claim again after expiry")
+
+
+def verified(path, tid, agent, at, attempt):
+    """Check a protected task's evidence outside the lock; return the task as checked, to compare under the lock."""
+    task = load(path).get(tid, {})
+    if "acceptance" not in task:
+        return None
+    from evidence import validate
+    check_attempt(task, attempt)
+    if claim_state(task, at)[:2] != ("live", agent):
+        raise SystemExit("wrong owner or expired lease")
+    state = validate(path, tid, task)
+    if state != "valid":
+        raise SystemExit(f"completion refused: evidence {state}")
+    return task
+
+
+def finish(path, tid, status, agent=None, at=None, attempt=None):
+    """Set done / dropped / todo (release) and end the claim; an agent may not finish another's live claim.
+
+    A task with `acceptance` also needs the current attempt, and `done` needs its evidence to verify (README.md)."""
+    checked = verified(path, tid, agent, at, attempt) if status == "done" else None
     with locked(path):
         tasks = load(path)
         if tid not in tasks:
             raise SystemExit(f"no task {tid}")
-        st = claim_state(tasks[tid], at)
+        task = tasks[tid]
+        st = claim_state(task, at)
         if st and st[0] == "live" and agent != st[1]:
             raise SystemExit(f"{tid} is claimed by {st[1]} until {st[2]}; only they (or the owner, by editing) end it")
-        tasks[tid]["status"] = status
-        tasks[tid].pop("claim", None)
+        if status == "done" and (checked is not None or "acceptance" in task) and task != checked:
+            raise SystemExit(f"{tid} changed during verification; retry")
+        if "acceptance" in task:
+            check_attempt(task, attempt)
+            if st[0] == "expired" and status != "todo":
+                raise SystemExit(f"{tid}: lease expired; claim again before completion")
+            if status == "done":
+                task["accepted"] = {"attempt": attempt, "digest": task["acceptance"]["pin"]}
+        task["status"] = status
+        task.pop("claim", None)
         if agent:
             tasks[tid]["ended_by"] = agent      # the stop hook knows which session worked this graph
         save(path, tasks)
@@ -272,6 +319,8 @@ def set_status(path, tid, status):
         tasks = load(path)
         if tid not in tasks:
             raise SystemExit(f"no task {tid}")
+        if "acceptance" in tasks[tid]:
+            raise SystemExit(f"{tid} has acceptance evidence: claim it and complete with done")
         tasks[tid]["status"] = status
         save(path, tasks)
 
@@ -333,12 +382,13 @@ def main(argv):
             if s := claim_state(v):
                 print(f"{t}: {s[1]} until {s[2]}{' (EXPIRED)' if s[0] == 'expired' else ''}")
     elif cmd in ("claim", "renew"):
-        c = claim(path, argv[2], argv[3], *(argv[4:5] or [LEASE_H]), renew=cmd == "renew")
-        print(f"{argv[2]} claimed by {c['agent']} until {c['until']}")
+        c = claim(path, argv[2], argv[3], *(argv[4:5] or [LEASE_H]), renew=cmd == "renew", attempt=(argv[5:6] or [None])[0])
+        print(f"{argv[2]} claimed by {c['agent']} until {c['until']} attempt={c['attempt']}")
     elif cmd == "release":
-        finish(path, argv[2], "todo", argv[3])
+        finish(path, argv[2], "todo", argv[3], attempt=(argv[4:5] or [None])[0])
     elif cmd in ("done", "drop"):
-        finish(path, argv[2], {"done": "done", "drop": "dropped"}[cmd], argv[3] if len(argv) > 3 else None)
+        finish(path, argv[2], {"done": "done", "drop": "dropped"}[cmd], (argv[3:4] or [None])[0],
+               attempt=(argv[4:5] or [None])[0])
     elif cmd == "start":
         set_status(path, argv[2], "running")
     else:
