@@ -69,7 +69,7 @@ How agents use all of this (controls, claims, other agents, handoffs, services a
 
 **One command.** `tools/devloop.py` runs the other tools: `status`, `pause`, `unpause`, `flags`, `tick`, every `taskgraph.py` verb
 (`plan`, `claim`, `done`, ...) on the `tasks.json` above the current folder, and `agents`, `handoffs`, `services`, `install`, `skills`, `sessions`
-(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`; with the extension also `away`, `back`,
+(`resume.py`), `events`, `learn`, `slots`, `queue`, `launch`, `receipts`, `brief`; with the extension also `away`, `back`,
 `inbox`, `ps`, `usage` and `releases`.
 
 ## The loop

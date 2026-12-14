@@ -17,6 +17,7 @@ the behaviour.
 | `ps.py` (extension) | one table of what runs: sessions and their claims, agents, open handoffs, jobs in slots, services |
 | `taskgraph.py` | task graph: order, claims, waves, ambitions |
 | `evidence.py` | acceptance evidence: verifies a protected task's pinned manifest or build report for its attempt |
+| `brief.py` | a read-only restart brief for one task (`devloop.py brief <tasks.json> <task>`): claim, lease, pause, evidence state, its goals.md section, decisions.md ids, the newest three context.md lines and its handoffs (each labelled current or earlier attempt by send time against the claim's start, with the recipient's end event, searched in the current and rotated event logs, shown apart from the reply and triage state); one JSON line of at most 1,024 bytes: long lines and the pause reason are cut, then the oldest list entries and the largest fields are dropped, each named under `omitted` |
 | `slots.py` | job slots with a RAM budget |
 | `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
 | `launch.py` | run a command under a slot, detached, with a run id, pinned input files and its measured peak RAM |
@@ -43,12 +44,14 @@ Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` ar
 
 - **Ready:** a todo task whose deps are all done. A dropped dep blocks it until it is re-planned.
 - **Claims:** `claim` sets the task running with `{agent, attempt, at, until}` and is refused while another agent's
-  claim is live. The attempt id is new when the work changes hands or restarts after expiry. `renew` extends your own; `done`, `drop` and `release` end it (with an agent named, recorded as `ended_by`). An expired claim can be taken over;
+  claim is live. The attempt id, and `at`, its start, are new when the work changes hands or is claimed again after expiry;
+  `renew` keeps both, and on a task without `acceptance` it also works after expiry. `renew` extends your own; `done`, `drop` and `release` end it (with an agent named, recorded as `ended_by`). An expired claim can be taken over;
   `check` lists it. Reviewers only read and never claim. Writes are atomic under a lock file. Each claim and renew
   is also an event-log line naming the graph, which is how `resume.py` finds every project's graph.
 - **Acceptance evidence:** a task with `acceptance` (set `{}` before claiming) is protected. Claim prints its
   attempt id; `renew TASK AGENT HOURS ID`, `release`, `drop` and `done TASK AGENT ID` need that id. `renew`, `drop`
   and `done` also need a live lease (after expiry, claim again for a new attempt); `release` works after expiry.
+  While your own lease is live, `claim` is refused: renew instead.
   A trusted reviewer then sets `{"manifest": PATH, "pin": SHA256}` (numerical claim) or `{"report": PATH, "pin":
   SHA256}` for a build report from `quality.py REPO REF PROFILE OUTPUT --task TASK --attempt ID`. A frozen report
   (one with any of `checker`, `contracts` or `required_contracts`) also needs `checker`, `ref`, `author`, `review` and `review_pin` in the

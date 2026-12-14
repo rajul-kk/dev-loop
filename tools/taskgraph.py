@@ -180,7 +180,7 @@ def claim(path, tid, agent, hours=LEASE_H, renew=False, at=None, attempt=None):
         if t.get("status") in ("done", "dropped"):
             raise SystemExit(f"{tid} is {t['status']}")
         t["status"] = "running"
-        since = (t.get("claim", {}).get("at") if renew else None) or at.isoformat(timespec="seconds")
+        since = (t["claim"].get("at") if token else None) or at.isoformat(timespec="seconds")
         t["claim"] = {"agent": agent, "attempt": token or uuid.uuid4().hex, "at": since,
                       "until": (at + timedelta(hours=float(hours))).isoformat(timespec="seconds")}
         if st and st[0] == "expired" and st[1] != agent:
