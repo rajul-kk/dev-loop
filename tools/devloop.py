@@ -1,12 +1,11 @@
 """One command for the loop tools.
 
 CLI: python devloop.py status [--tasks <tasks.json>] [--json]
-                     | pause [--scope all|project:<name>|agent:<x>] [--for 8h] [reason] | unpause [--scope ...]
-                     | away [--scope ...] [--for 3d] [reason] | back [--scope ...]   (away_powers: flags.py can)
+                     | pause [--here | --scope all|project:<absolute-folder>|agent:<x>] [--for 8h] [reason] | unpause [--scope ...]
+                     | away [--here | --scope project:<absolute-folder>] [--for 3d] [reason] | back [--scope ...]   (orchestration-ext)
                      | flags list | set <name> ... | clear <name> ...   (flags.py)
                      | tick                      (start dead daemons, run due periodic services: services.py)
-                     | ps [--json]               (one table: sessions, claims, agents, handoffs, jobs, services: ps.py)
-                     | usage list | add <resource> [amount [note]]   (runs per agent or resource against budgets: usage.py)
+                     | inbox [--json] | ps [--json] | usage ... | releases ...   (orchestration-ext extension: its SKILL.md)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
                      | <tool> [args]             (tools: agents, handoffs, services, install, skills, sessions, events, learn, slots, queue,
                                                   launch, receipts)
@@ -19,9 +18,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flags  # noqa: E402
 import hooks  # noqa: E402
+import stackconfig
 
-TOOLS = {"ps": "ps", "flags": "flags", "agents": "agents", "handoffs": "handoffs", "services": "services", "install": "install", "skills": "skillcheck", "sessions": "resume", "events": "eventlog", "learn": "learn",
-         "slots": "slots", "queue": "dispatch", "launch": "launch", "receipts": "receipts", "usage": "usage"}
+TOOLS = {name: name for name in ("flags", "agents", "handoffs", "services", "install", "learn", "slots", "launch",
+                                 "receipts")}
+EXT_TOOLS = ("inbox", "ps", "usage", "releases")  # the orchestration-ext extension; releases is machine-wide
+TOOLS.update(skills="skillcheck", sessions="resume", events="eventlog", queue="dispatch")
 TASK_VERBS = {"next", "blocked", "check", "claims", "plan", "claim", "renew", "release", "done", "drop", "start",
               "ambitions", "ambition", "retire", "serve", "goals"}
 
@@ -39,6 +41,12 @@ def main(argv):
         if path is None:
             raise SystemExit('no tasks.json above this folder and none set as "tasks" in ~/.devstack.json')
         importlib.import_module("taskgraph").main([str(path), cmd, *args])
+    elif cmd in EXT_TOOLS:
+        if not stackconfig.ext_tools():
+            raise SystemExit(f"{cmd} is in the orchestration-ext extension, not installed here (install.py --modules)")
+        if cmd != "releases" and not stackconfig.CFG["orchestration"]:
+            raise SystemExit(f'{cmd}: no project is listed in "orchestration" in ~/.devstack.json')
+        return importlib.import_module(cmd).main(args)
     elif cmd in TOOLS:
         mod = importlib.import_module(TOOLS[cmd])
         return mod.main() if cmd == "skills" else mod.main(args)

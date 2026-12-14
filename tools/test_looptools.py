@@ -1,6 +1,7 @@
 """Tests for the loop tools: each against a case whose answer is known by hand."""
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -24,6 +25,8 @@ import taskgraph  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _learn_log(tmp_path, monkeypatch):
+    monkeypatch.setitem(eventlog.CFG, "notify", [])
+    monkeypatch.setitem(eventlog.CFG, "quiet_hours", [])
     monkeypatch.setattr(learn, "LOG", tmp_path / "learning.jsonl")
     monkeypatch.setattr(eventlog, "LOG", tmp_path / "events.jsonl")
 
@@ -797,7 +800,6 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     monkeypatch.setitem(resume.CFG, "account_dirs", [str(acct)])
     monkeypatch.setitem(resume.CFG, "resume_cmd", ["agent", "--resume", "{session}", "-p", "{prompt}"])
     monkeypatch.setitem(resume.CFG, "resume_env", {"AGENT_HOME": "{account}"})
-    monkeypatch.setattr(resume, "LAUNCHED", tmp_path / "resume.json")
     later = datetime.now() + timedelta(minutes=45)
     assert resume.due(graph) == []                                                 # active a moment ago
     monkeypatch.setattr(resume, "running_cmdlines", lambda: "agent --resume=abcd1234-full-id")
@@ -807,7 +809,7 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     eventlog.emit("stop-guard", "stopped", session="abcd1234", reason="owner question")
     assert resume.due(graph, later) == []                                          # parked with a reason
     eventlog.emit("g9", "end", rc="0")
-    assert "job or task finished" in resume.due(graph, later)[0][3]                # woken by a finished job
+    assert resume.due(graph, later)[0][0] == "abcd1234"                             # woken by a finished job
     launched = []
     monkeypatch.setattr(resume.subprocess, "Popen", lambda cmd, **k: launched.append((cmd, k["cwd"], k["env"])))
     monkeypatch.setitem(resume.CFG, "tasks", "")
@@ -979,7 +981,7 @@ def test_slot_release_records_expected_and_actual_minutes(tmp_path):
     t = [r for r in learn.records() if r["kind"] == "timing"]
     assert t[0]["job"] == "g5" and t[0]["expected_min"] == 10 and t[0]["actual_min"] < 1
     sid, _ = slots.acquire("g6", "light", 0.1, 1, root=tmp_path, mem=lambda: (64, 60))
-    assert slots.holders(tmp_path, now=datetime.now() + timedelta(minutes=3)) == []     # an overrun dropped by status
+    assert slots.holders(tmp_path, now=datetime.now() + timedelta(minutes=3)) == []     # an unowned overrun reclaimed on admission
     assert [r["actual_min"] >= 2.9 for r in learn.records() if r.get("job") == "g6"] == [True]
     sid, _ = slots.acquire("g7", "light", 0.1, 10, root=tmp_path, mem=lambda: (64, 60))
     assert slots.release(sid, root=tmp_path, rc="137")
@@ -1122,7 +1124,7 @@ def test_an_agent_scoped_pause_stops_that_session_or_registry_agent_only(graph, 
     assert agents.for_role("reviewer") == ["rev2"]
     agents.main(["for", "reviewer"])
     assert "(rev paused: pause (agent:rev)" in capsys.readouterr().out
-    devloop.main(["pause", "--scope", "project:proj"])
+    devloop.main(["pause", "--scope", f"project:{graph.parent}"])
     assert agents.for_role("reviewer") == ["rev2"]                                  # a project pause is not an agent's
     devloop.main(["pause"])
     assert agents.for_role("reviewer") == []
@@ -1141,7 +1143,7 @@ def test_flags_are_scoped_expire_and_fail_closed(graph, monkeypatch):
     import resume
     here = flags.project_scope(graph)
     ev = {"session_id": "abcd1234-0000", "cwd": str(graph.parent)}
-    flags.main(["set", "pause", "--scope", "project:elsewhere", "other", "work"])
+    flags.main(["set", "pause", "--scope", f"project:{graph.parent.parent / 'elsewhere'}", "other", "work"])
     assert hooks.stop(ev)["decision"] == "block"                                   # another project's pause
     flags.main(["set", "pause", "--scope", here, "--for", "30m", "this", "one"])
     assert hooks.stop(ev) is None
@@ -1159,7 +1161,7 @@ def test_flags_are_scoped_expire_and_fail_closed(graph, monkeypatch):
         flags.main(["set", "pause", "--here"])                                     # never the config's default
     flags.path().write_text("[]", encoding="utf-8")
     import loop
-    assert "error" in loop.status(None)["flags"]                                    # reported, status still runs
+    assert loop.status(None)["flags"][0]["scope"] == "all" and flags.get("pause")
     flags.path().write_text("{broken", encoding="utf-8")
     assert flags.get("pause")["reason"] == "flags.json unreadable"                 # damaged: treated as paused
 
@@ -1252,13 +1254,14 @@ def test_services_registry_refuses_bad_entries(monkeypatch):
     assert services.tick() == []
 
 
-def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_status(monkeypatch, capsys):
+def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_status(monkeypatch, capsys, tmp_path):
     import handoffs
     import loop
     monkeypatch.setitem(handoffs.agents.CFG, "agents", {"rev": {"roles": ["reviewer"]}})
     t0 = datetime(2026, 12, 10, 12, 0)
     line = handoffs.send("o7-review", "rev", task="o7", due_min=45, now=t0)
-    assert line.endswith("eventlog.py emit handoff-o7-review end findings=N")
+    script = (Path(handoffs.CFG["tools_dir"]) / "eventlog.py").as_posix()
+    assert shlex.split(line) == ["python", script, "emit", "handoff-o7-review", "end", "findings=N"]
     with pytest.raises(SystemExit, match="still sent"):
         handoffs.send("o7-review", "rev", now=t0)
     with pytest.raises(SystemExit, match="no agent"):
@@ -1279,22 +1282,26 @@ def test_handoffs_are_recorded_by_the_sender_expire_unanswered_and_show_in_statu
     assert handoffs.pending() == {} and handoffs.load()["o7-review"]["note"] == "3 fixed"
     with pytest.raises(SystemExit, match="can become nothing"):
         handoffs.mark("o7-review", "replied")
-    handoffs.main(["send", "o7-review", "rev", "--task", "o7", "--due", "30m", "check", "the", "diff"])
-    assert handoffs.load()["o7-review"]["graph"].endswith("/tasks.json")                # the graph above the cwd
+    with pytest.raises(SystemExit, match="already used"):
+        handoffs.send("o7-review", "rev")
+    (tmp_path / "tasks.json").write_text("{}")
+    monkeypatch.chdir(tmp_path)
+    handoffs.main(["send", "o7-second", "rev", "--task", "o7", "--due", "30m", "check", "the", "diff"])
+    assert handoffs.load()["o7-second"]["graph"].endswith("/tasks.json")                # the graph above the cwd
     monkeypatch.setattr(hooks, "project_tasks", lambda cwd, default=True: None)
     with pytest.raises(SystemExit, match="no tasks.json above"):
         handoffs.main(["send", "o7-other", "rev", "--task", "o7"])
-    assert handoffs.load()["o7-review"]["note"] == "check the diff"
-    handoffs.mark("o7-review", "failed", "HTTP 400")
-    handoffs.mark("o7-review", "replied")                                   # the reply came after all
-    handoffs.mark("o7-review", "triaged", "late: 1 fixed")
-    handoffs.send("o7-review", "rev", now=t0)
+    assert handoffs.load()["o7-second"]["note"] == "check the diff"
+    handoffs.mark("o7-second", "failed", "HTTP 400")
+    handoffs.mark("o7-second", "replied")                                   # the reply came after all
+    handoffs.mark("o7-second", "triaged", "late: 1 fixed")
+    handoffs.send("o7-third", "rev", now=t0)
     for argv in (["mark", "o7-review", "done"], ["mark", "nope", "replied"], ["send", "a", "rev", "--due", "0m"],
                  ["wait", "nope"], ["send", "o2 review", "rev"], ["send", "", "rev"], ["nope"]):
         with pytest.raises(SystemExit):
             handoffs.main(argv)
     handoffs.main(["list"])
-    assert "o7-review: expired | rev review" in capsys.readouterr().out
+    assert "o7-third: expired | rev review" in capsys.readouterr().out
 
 
 def test_a_quota_reply_takes_the_agent_out_of_service_and_its_role_fails_over(monkeypatch):
@@ -1335,124 +1342,101 @@ def test_a_quota_reply_takes_the_agent_out_of_service_and_its_role_fails_over(mo
             agents.main(argv)
 
 
-def test_away_grants_only_the_configured_powers_in_scope(graph, monkeypatch, capsys):
+def test_live_overrun_keeps_heavy_exclusion_and_views_never_prune(tmp_path, monkeypatch):
+    import loop
+    mem = lambda: (32, 24)
+    sid, _ = slots.acquire("first", "heavy", 1, 5, os.getpid(), tmp_path, mem)
+    path = tmp_path / "slots" / f"{sid}.json"
+    h = json.loads(path.read_text())
+    h["start"] = (datetime.now() - timedelta(minutes=11)).isoformat()
+    path.write_text(json.dumps(h))
+    assert "overdue" in loop.machine_section(tmp_path, mem, lambda: {})["slots"][0]
+    assert not slots.acquire("second", "heavy", 1, 5, root=tmp_path, mem=mem)[0]
+    monkeypatch.setattr(slots, "pid_alive", lambda pid: False)
+    loop.machine_section(tmp_path, mem, lambda: {})
+    assert path.exists() and (tmp_path / "heavy").exists()
+    assert slots.acquire("second", "heavy", 1, 5, root=tmp_path, mem=mem)[0]
+
+
+def test_park_and_budget_survive_rotation_and_concurrent_reservations(monkeypatch):
+    import resume
+    import resumestate
+    from concurrent.futures import ThreadPoolExecutor
+    now = datetime.now()
+    eventlog.emit("earlier", "end")
+    eventlog.emit("stop-guard", "stopped", session="parked")
+    monkeypatch.setattr(eventlog, "ROTATE_BYTES", 1)
+    for i in range(3):
+        eventlog.emit("noise", "progress")
+    assert resumestate.parked(resumestate.read(), "parked", "g")
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(lambda sid: resumestate.reserve(sid, "g", now, 1, 30), ("a", "b"))) == 1
+    eventlog.emit("later", "end")
+    assert not resumestate.parked(resumestate.read(), "parked", "g")
+    assert resume.launched_today(now) == 1 and resume.launched_today(now + timedelta(days=1)) == 0
+
+
+def test_other_harness_uses_activity_file_and_explicit_live_ids(graph, tmp_path, monkeypatch):
+    import resume
+    activity = tmp_path / "heartbeat"
+    activity.touch()
+    plugin = tmp_path / "adapter.py"
+    plugin.write_text(f"""def transcripts(prefix):
+    return [{str(activity)!r}] if 'abcd1234-full'.startswith(prefix) else []
+def identity(path):
+    return 'abcd1234-full', {str(graph.parent)!r}, 'custom'
+def running():
+    return ['abcd1234-full']
+""")
+    monkeypatch.setitem(resume.CFG, "session_adapter", str(plugin))
+    later = datetime.now() + timedelta(hours=1)
+    assert graph in resume.graphs(later) and not resume.due(graph, later)
+    monkeypatch.setattr(resume.adapter(), "running", lambda: [])
+    monkeypatch.setitem(resume.CFG, "resume_cmd", ["start", "{session}", "{account}"])
+    monkeypatch.setattr(resume.launch, "spawn", lambda *a, **k: (_ for _ in ()).throw(OSError("spawn failed")))
+    with pytest.raises(OSError, match="spawn failed"):
+        resume.run([graph], later)
+    assert not resume.launched_today(later)
+    calls = []
+    monkeypatch.setattr(resume.launch, "spawn", lambda cmd, **kw: calls.append(cmd))
+    assert resume.run([graph], later) == "abcd1234"
+    assert calls == [["start", "abcd1234-full", "custom"]]
+
+
+def test_release_hook_paths_are_stable_and_repeatable(tmp_path):
+    import install
+
+    tools = tmp_path / "release root" / "bin"
+    settings, changed = install.hooks_wanted({}, tools)
+    assert changed and install.hooks_wanted(settings, tools) == (settings, False)
+    for entries in settings["hooks"].values():
+        assert all(f'"{tools.as_posix()}/hooks.py"' in e["hooks"][0]["command"] for e in entries)
+    assert f'"{tools.as_posix()}/gitguard.py"' in install.git_hook_text(tools, "pre-commit")
+
+
+def test_orchestration_extension_is_off_unless_installed_and_the_project_opts_in(graph, monkeypatch, capsys):
     import devloop
     import flags
-    import loop
-    monkeypatch.setitem(flags.CFG, "away_powers", ["resend-review"])
+    import stackconfig
     monkeypatch.chdir(graph.parent)
+    monkeypatch.setitem(stackconfig.CFG, "away_powers", ["resend-review"])
+    monkeypatch.setitem(stackconfig.CFG, "modules", [])
+    monkeypatch.setitem(stackconfig.CFG, "orchestration", [])
     with pytest.raises(SystemExit):
-        flags.main(["can", "resend-review"])                                       # not away
-    devloop.main(["away", "--here", "--for", "2d", "travelling"])
-    flags.main(["can", "resend-review"])                                            # the cwd's project counts
-    assert "away:resend-review" in capsys.readouterr().out
-    for argv in (["can", "pass-bars"], ["can", "resend-review", "note"]):
-        with pytest.raises(SystemExit):
-            flags.main(argv)                                                        # not granted; extra words
-    monkeypatch.chdir(graph.parent.parent)
-    monkeypatch.setitem(flags.CFG, "tasks", "")
+        flags.main(["set", "away", "--here"])
+    assert "orchestration-ext" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="not installed"):
+        devloop.main(["inbox"])
+    (graph.parent.parent / "skills" / "extensions" / stackconfig.EXT / "tools").mkdir(parents=True)
+    monkeypatch.setitem(stackconfig.CFG, "skills_dir", str(graph.parent.parent / "skills"))
+    monkeypatch.setitem(stackconfig.CFG, "modules", [stackconfig.EXT])
+    with pytest.raises(SystemExit, match="no project is listed"):
+        devloop.main(["ps"])
     with pytest.raises(SystemExit):
-        flags.main(["can", "resend-review"])                                       # away is another project's
-    assert flags.can("resend-review", ("all", flags.project_scope(graph)), datetime.now() + timedelta(days=3)) is None
-    devloop.main(["pause", "--scope", flags.project_scope(graph)])
-    loop.show(loop.status(None))
-    out = capsys.readouterr().out
-    assert out.index("PAUSED pause") < out.index("AWAY away")                      # the pause reads first
-    devloop.main(["unpause", "--scope", flags.project_scope(graph)])
-    monkeypatch.setitem(flags.CFG, "away_powers", "resend-review")
-    with pytest.raises(SystemExit):
-        flags.main(["can", "resend-review", "--scope", flags.project_scope(graph)])
-    loop.show(loop.status(None))
-    assert "may decide: nothing (away_powers" in capsys.readouterr().out
-    monkeypatch.chdir(graph.parent)
-    devloop.main(["back", "--here"])
-    assert flags.get("away", (flags.project_scope(graph),)) is None
-
-
-def test_ps_joins_sessions_agents_handoffs_jobs_and_services_without_writing(graph, tmp_path, monkeypatch, capsys):
-    import agents
-    import devloop
-    import handoffs
-    import ps
-    import resume
-    import services
-    taskgraph.claim(graph, "b", "rev:thread12")                                    # a delegated claim
-    tr = tmp_path / "abcd1234-0000.jsonl"
-    tr.write_text("", encoding="utf-8")
-    monkeypatch.setattr(resume, "graphs", lambda now=None: [graph])
-    monkeypatch.setattr(resume, "transcript", lambda sid8: tr if sid8 == "abcd1234" else None)
-    monkeypatch.setattr(resume, "running_cmdlines", lambda: "claude --resume abcd1234-0000")
-    monkeypatch.setitem(agents.CFG, "agents", {"rev": {"roles": ["reviewer"], "channel": "thread 12"}})
-    handoffs.send("a-review", "rev", task="a", graph=graph)
-    handoffs.send("other-review", "rev", task="a", graph=tmp_path / "elsewhere" / "tasks.json")
-    devloop.main(["pause", "--scope", "agent:rev"])
-    monkeypatch.setattr(slots, "ROOT", tmp_path / "slots-root")
-    stale = slots.ROOT / "slots" / "s1.json"
-    stale.parent.mkdir(parents=True)
-    stale.write_text(json.dumps({"id": "s1", "job": "j", "cls": "medium", "ram_gb": 2, "expected_min": 1,
-                                 "pid": None, "start": "2026-01-01T00:00:00"}), encoding="utf-8")
-    monkeypatch.setattr(services, "view", lambda now=None: 1 / 0)
-    rows = {(r[0], r[1]): r for r in ps.rows()}
-    assert rows["session", "opus:abcd1234"][2:] == ("proj", "running", "holds a; waits on a-review")
-    assert rows["claim", "rev:thread12"][3:] == ("no session here PAUSED", "holds b")
-    assert rows["agent", "rev"][3:] == ("in service PAUSED", "reviewer via thread 12; has a-review, other-review")
-    assert rows["handoff", "a-review"][3:] == ("sent", "rev review for a")
-    assert rows["job", "j"][3] == "overdue" and stale.exists()                     # shown, not cleaned up
-    assert rows["error", "services"][3:] == ("error", "ZeroDivisionError: division by zero")
-    handoffs.path().write_text("{", encoding="utf-8")
-    rows = {(r[0], r[1]): r for r in ps.rows()}
-    assert rows["error", "handoffs"][3] == "error" and ("session", "opus:abcd1234") in rows
-    capsys.readouterr()
-    devloop.main(["ps"])
-    assert capsys.readouterr().out.startswith("KIND ")
-    with pytest.raises(SystemExit):
-        devloop.main(["ps", "--nope"])
-
-
-def test_usage_counts_runs_in_a_window_and_warns_before_a_budget(monkeypatch, capsys):
-    import agents
-    import devloop
-    import handoffs
-    import loop
-    import usage
-    t0 = datetime.now().replace(microsecond=0)                                         # `usage list` reads the clock
-    monkeypatch.setitem(usage.CFG, "budgets", {"rev": {"limit": 5, "per": "5h"}, "gpu": {"limit": 30, "per": "7d", "warn": 0.5}})
-    monkeypatch.setitem(agents.CFG, "agents", {"rev": {"roles": ["reviewer"]}})
-    usage.add("rev", 1, "old", now=t0 - timedelta(hours=5, seconds=1))           # just outside the window
-    for i in range(4):
-        handoffs.send(f"r{i}", "rev", now=t0 - timedelta(hours=4))                  # each send counts one run
-    with pytest.raises(SystemExit):
-        handoffs.send("r0", "rev")                                                  # a refused send counts nothing
-    with monkeypatch.context() as m, pytest.raises(SystemExit, match="lock held"):
-        m.setattr(usage, "add", lambda *a, **k: (_ for _ in ()).throw(SystemExit("lock held")))
-        handoffs.send("r9", "rev", now=t0 - timedelta(hours=4))
-    assert "r9" not in handoffs.load()                                              # an uncounted send is not saved, so it can be retried
-    assert usage.used("rev", 5, t0) == 4
-    assert usage.report(t0) == [("gpu", 0, 30, "7d", "ok"), ("rev", 4, 5, "5h", "warn")]
-    assert usage.warnings(t0) == ["rev 4 of 5 in 5h (80%)"]
-    usage.add("gpu", 15, "kaggle run", now=t0)
-    assert usage.warnings(t0) == ["gpu 15 of 30 in 7d (50%)", "rev 4 of 5 in 5h (80%)"]  # exactly at its warn
-    usage.add("rev", 1, now=t0)
-    assert usage.report(t0)[1][4] == "over"
-    usage.add("misc", 2, now=t0)
-    devloop.main(["usage", "list"])
-    out = capsys.readouterr().out
-    assert "rev: 5 of 5 in 5h OVER" in out and "misc: 2 in the last 1d (no budget)" in out
-    r = loop.status(type("A", (), {"tasks": None})())
-    assert r["usage"] == ["gpu 15 of 30 in 7d (50%)", "rev 5 of 5 in 5h (100%) OVER"]
-    for bad in ([], {"x y": {"limit": 1, "per": "1d"}}, {"r": {"limit": 0, "per": "1d"}}, {"r": {"limit": 1, "per": "1"}},
-                {"r": {"limit": 1, "per": "1d", "warn": 2}}, {"r": {"limit": True, "per": "1d"}}, {"r": {"limit": float("inf"), "per": "1d"}},
-                {"r": {"limit": 1}}):
-        monkeypatch.setitem(usage.CFG, "budgets", bad)
-        with pytest.raises(ValueError, match="budgets"):
-            usage.budgets()
-    assert "error" in loop.status(type("A", (), {"tasks": None})())["usage"]
-    for _ in range(10):
-        usage.add("tenth", 0.1, now=t0)
-    monkeypatch.setitem(usage.CFG, "budgets", {"tenth": {"limit": 1, "per": "1d"}, "r": {"limit": 3, "per": "1d"}, "s": {"limit": 0.3333333, "per": "1d"}})
-    usage.add("r", 2.4, now=t0)
-    usage.add("s", 0.3333333, now=t0)
-    assert [x[4] for x in usage.report(t0)] == ["warn", "over", "over"]   # r at 2.4 of 3 is 80%; floats must not slip under
-    for argv in (["usage", "add"], ["usage", "add", "x", "-1"], ["usage", "add", "x", "inf"], ["usage", "nope"]):
-        with pytest.raises(SystemExit):
-            devloop.main(argv)
+        flags.main(["set", "away", "--here"])                                    # installed, project not listed
+    monkeypatch.setitem(stackconfig.CFG, "orchestration", [str(graph.parent)])
+    flags.main(["set", "away", "--here", "lunch"])
+    here = (flags.project_scope(graph),)
+    assert flags.can("resend-review", here)
+    monkeypatch.chdir(graph.parent.parent)                                        # outside the opted-in project
+    assert flags.can("resend-review", here) is None

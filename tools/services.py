@@ -13,6 +13,7 @@ from pathlib import Path
 
 import eventlog
 import launch
+import stackconfig
 import taskgraph
 from stackconfig import CFG
 from stalelock import lock_held, try_lock
@@ -117,6 +118,12 @@ def tick(now=None):
                     done.append(name)
             except Exception as e:  # noqa: BLE001  one service's failure must not stop the others
                 eventlog.emit("services", "error", name=name, why=f"{type(e).__name__}: {e}"[:200])
+        if CFG["notify"] != [] and CFG["orchestration"] and stackconfig.ext_tools():
+            import inbox
+            try:
+                inbox.notify(now or datetime.now())
+            except Exception as exc:  # noqa: BLE001
+                eventlog.emit("inbox", "error", why=type(exc).__name__)
     finally:
         lock.close()
     return done
