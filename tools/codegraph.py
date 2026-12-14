@@ -1,15 +1,16 @@
 """Import graph and git co-change for a Python repo (behaviour: README.md).
 
-CLI: python codegraph.py <repo> [--commits 400] [--paths src tests]
+CLI: python codegraph.py <repo> [--commits 400] [--paths src tests] [--roots src]
 """
 import ast
-import hashlib
 import json
 import subprocess
 import sys
 from collections import Counter
 from itertools import combinations
 from pathlib import Path
+
+from boundaries import graph_of
 
 
 def git(repo, *args):
@@ -24,34 +25,103 @@ def module_name(rel):
     return ".".join(parts)
 
 
-def imports(repo, paths):
-    """{file: set(files)} for imports between repo .py files under `paths` (absolute and relative imports)."""
-    files = sorted(str(f.relative_to(repo)).replace("\\", "/") for p in paths for f in (Path(repo) / p).rglob("*.py"))
-    by_mod = {module_name(f): f for f in files}
-    out = {}
-    for f in files:
+def statements(node, phase="eager"):
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.Import, ast.ImportFrom)):
+            yield child, phase
+        elif isinstance(child, ast.If) and ast.unparse(child.test) in ("TYPE_CHECKING", "typing.TYPE_CHECKING"):
+            yield from statements(ast.Module(body=child.body), "type")
+            yield from statements(ast.Module(body=child.orelse), phase)
+        else:
+            nested = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and phase != "type"
+            yield from statements(child, "deferred" if nested else phase)
+
+
+def scan(repo, paths=(".",), roots=None):
+    """Resolve static imports against source roots, retaining phase and uncertainty."""
+    repo = Path(repo).resolve()
+    errors, edges, unknown = [], [], []
+
+    def directories(names):
+        for name in names:
+            folder = (repo / name).resolve()
+            if folder.is_dir() and folder.is_relative_to(repo):
+                yield folder
+            else:
+                errors.append(f"invalid directory: {folder}")
+
+    def sources(folders):
+        return {f.relative_to(repo).as_posix() for folder in folders for f in folder.rglob("*.py")}
+
+    files = sources(directories(paths))
+    if roots is None:
+        search = [repo.parent if (repo / "__init__.py").is_file() else repo]
+        pool = files
+    else:
+        search = list(directories(roots))
+        pool = files | sources(search)
+    index = {}
+    for f in pool:
+        source = repo / f
+        for root in search:
+            if source.is_relative_to(root):
+                index.setdefault(module_name(source.relative_to(root)), set()).add(f)
+
+    def local(folder, target):
+        prefix = (folder / target.replace(".", "/")).as_posix()
+        return pool.intersection((prefix + ".py", prefix + "/__init__.py"))
+
+    for f in sorted(files):
         try:
-            tree = ast.parse((Path(repo) / f).read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:
-            out[f] = set()
+            tree = ast.parse((repo / f).read_bytes(), filename=f)
+        except (OSError, SyntaxError, ValueError) as exc:
+            errors.append(f"{f}: {exc}")
             continue
-        pkg = module_name(f).split(".")
-        if not f.endswith("__init__.py"):
-            pkg = pkg[:-1]
-        deps = set()
-        for node in ast.walk(tree):
-            names = []
+        depth = 0
+        for parent in Path(f).parents:
+            if (parent / "__init__.py").as_posix() not in pool:
+                break
+            depth += 1
+        for node, phase in statements(tree):
+            level = getattr(node, "level", 0)
+            if level > depth:
+                errors.append(f"{f}:{node.lineno}: relative import beyond package")
+                continue
             if isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                base = pkg[:len(pkg) - node.level + 1] if node.level else []
-                mod = ".".join(base + ([node.module] if node.module else []))
-                names = [mod] + [f"{mod}.{a.name}" for a in node.names]
-            for n in names:
-                if n in by_mod and by_mod[n] != f:
-                    deps.add(by_mod[n])
-        out[f] = deps
-    return out
+                names = [(a.name, []) for a in node.names]
+            elif node.module:
+                names = [(node.module, [node.module + "." + a.name for a in node.names])]
+            else:
+                names = [(a.name, []) for a in node.names]
+            for name, members in names:
+                resolved = set()
+                for target in [name, *members]:
+                    if level:
+                        folder = Path(f).parents[level - 1]
+                        hits = local(folder, target)
+                        if not hits and not node.module:
+                            hits = pool.intersection({(folder / "__init__.py").as_posix()})
+                    else:
+                        hits = set(index.get(target, ()))
+                        if not depth:
+                            hits.update(local(Path(f).parent, target))
+                    if len(hits) > 1:
+                        errors.append(f"{f}:{node.lineno}: ambiguous {target}: {sorted(hits)}")
+                    if hits:
+                        resolved.add(target)
+                    for dest in hits - {f}:
+                        kind = "relative" if level else "package" if "." in target else "bare"
+                        edges.append((f, dest, phase, kind))
+                if name not in resolved and (level or name.split(".")[0] not in sys.stdlib_module_names):
+                    for missing in sorted(set(members) - resolved) if resolved else [name]:
+                        unknown.append(f"{f}:{node.lineno}: {'.' * level}{missing}")
+    if not files:
+        errors.append("no Python files")
+    return dict(files=sorted(files), edges=sorted(set(edges)), errors=errors, unresolved=unknown)
+
+
+def imports(repo, paths):
+    return graph_of(scan(repo, paths))
 
 
 def history(repo, n):
@@ -94,21 +164,12 @@ def cycles(graph):
     return out
 
 
-def analyse(repo, paths=(".",), commits=400, min_together=3, min_share=0.5, max_needless_share=0.25):
+def analyse(repo, paths=(".",), commits=400, min_together=3, min_share=0.5, max_needless_share=0.25, roots=None):
     repo = Path(repo).resolve()
-    head = git(repo, "rev-parse", "HEAD").strip()
-    dirty = git(repo, "status", "--porcelain", "--", *paths)
-    key = hashlib.sha256(json.dumps([head, dirty, list(paths), commits, min_together, min_share, max_needless_share]).encode()
-                         + Path(__file__).read_bytes()).hexdigest()      # a change to this tool invalidates the cache
-    cache = repo / ".git" / "codegraph.json"
-    try:
-        c = json.loads(cache.read_text(encoding="utf-8"))
-        if c.get("key") == key:
-            return c["result"]
-    except (OSError, ValueError):
-        pass
-    graph = imports(repo, paths)
-    hist = [h & set(graph) for h in history(repo, commits)]
+    report = scan(repo, paths, roots)
+    graph = graph_of(report)
+    population = set(graph)
+    hist = [h & population for h in history(repo, commits)]
     changes = Counter(f for h in hist for f in h)
     together = Counter(pair for h in hist for pair in combinations(sorted(h), 2))
     linked = {tuple(sorted((a, b))) for a, ds in graph.items() for b in ds}
@@ -123,14 +184,11 @@ def analyse(repo, paths=(".",), commits=400, min_together=3, min_share=0.5, max_
                 and not is_test(a)]                         # a test follows what it tests by design
     result = dict(files=len(graph), commits=len(hist), hidden=sorted(hidden, key=lambda x: -x["together"]),
                   needless=needless, volatile=sorted(volatile, key=lambda x: -x["changes_imported"]),
-                  cycles=cycles(graph), most_changed=changes.most_common(15),
+                  cycles=cycles(graph), eager_cycles=cycles(graph_of(report, ("eager",))),
+                  edges=report["edges"], errors=report["errors"], unresolved=report["unresolved"], most_changed=changes.most_common(15),
                   imports={a: sorted(ds) for a, ds in graph.items() if ds})
-    result = json.loads(json.dumps(result))                     # same types whether fresh or from the cache
-    try:
-        cache.write_text(json.dumps({"key": key, "result": result}), encoding="utf-8")
-    except OSError:
-        pass
-    return result
+    return json.loads(json.dumps(result))
+
 
 
 def main(argv):
@@ -139,14 +197,15 @@ def main(argv):
     ap.add_argument("repo")
     ap.add_argument("--commits", type=int, default=400)
     ap.add_argument("--paths", nargs="*", default=["."])
+    ap.add_argument("--roots", nargs="+")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    r = analyse(a.repo, a.paths, a.commits)
+    r = analyse(a.repo, a.paths, a.commits, roots=a.roots)
     if a.json:
         print(json.dumps(r, indent=1))
         return
     print(f"{r['files']} files, {r['commits']} commits")
-    for k in ("hidden", "needless", "volatile", "cycles"):
+    for k in ("hidden", "needless", "volatile", "cycles", "eager_cycles", "errors", "unresolved"):
         print(f"\n{k}: {len(r[k])}")
         for x in r[k][:15]:
             print("  ", x)
