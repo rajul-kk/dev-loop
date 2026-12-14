@@ -1,0 +1,23 @@
+# Code lints: correctness
+Check how code parses inputs, preserves identity, updates shared records and tests its assumptions.
+
+- **L3 Allocate IDs independently of collection size.** Advance a unique sequence for every new item because grouping or deletion can keep the collection length unchanged. Example: give each row in a group its own sequence number.
+- **L4 Exercise the real transform in identity tests.** Use neutral parameters and compare every element because a bypass or an unchanged total can hide a broken transform. Example: run the resampler at the original resolution and compare every position.
+- **L5 Account for every input record.** Count unmatched, skipped and malformed records and fail on unexpected losses so partial processing cannot look complete. Example: report the line number and reject an unknown record type.
+- **L9 Serialize strict types and finite numbers.** Convert library scalars to their intended primitive types and reject unsupported values before writing, or readers may disagree. Example: preserve a Boolean as `true` and reject a non-finite score rather than emitting invalid JSON.
+- **L25 Apply defaults only to absent values.** Distinguish a missing field from one that failed to parse so invalid input cannot silently change behavior. Example: default an omitted timeout but reject a timeout spelled `later`.
+- **L44 Reject options that cannot take effect.** Validate names, allowed values and combinations for the selected mode so accepted flags describe actual behavior. Example: reject a compression level when compression is disabled.
+- **L48 Use stable digests across processes.** Hash consistently encoded data rather than a runtime hash that may vary between launches. Example: compute a SHA-256 digest of a canonical JSON representation for a cache key.
+- **L56 Isolate optional random draws.** Give optional features separate reproducible streams so enabling one cannot shift all later draws. Example: seed data shuffling independently of optional noise injection.
+- **L74 Handle expected exceptional states at their source.** Give every caller the same explicit outcome for a known condition without swallowing unexpected errors. Example: return a distinct no-match result from the lookup helper but propagate storage failures.
+- **L89 Normalize both sides of a join.** Use one canonicalizer and check for collisions because spelling differences can lose matches or conflate records. Example: test real escaped and unescaped keys from both producers and reject ambiguous mappings.
+- **L146 Read earlier versions of persistent state.** Migrate supported older shapes explicitly so an upgrade cannot silently disable a check. Example: convert a saved integer into a counter record before reading its fields.
+- **L155 Break timestamp ties in arrival order.** Assign a sequence under the queue lock because clock resolution can make simultaneous requests sort arbitrarily. Example: freeze the clock in a test and verify the first ticket stays first.
+  Enforced by `dispatch.request` in `dispatch.py` (`test_queue_grants_in_request_order`).
+- **L162 Validate configuration at every level.** Check containers, keys, item types and ranges before use so nested mistakes fail with a useful location. Example: reject a Boolean in a list of positive numeric limits and name its index.
+- **L176 Recheck decisions under the write lock.** Reread the relevant record and clock after waiting, then save related updates before releasing the lock so another writer cannot invalidate the decision. Example: cancel a pending expiry if the lease was renewed in the meantime.
+- **L177 Confine recorded paths to their intended root.** Resolve each path through one helper and reject escapes or disallowed aliases before access; textual prefixes can hide traversal. Example: reject a link in an output directory that resolves outside it.
+- **L178 Recompute verdicts from the underlying evidence.** Verify expected coverage and derive the decision independently so missing outputs or an incorrect summary cannot pass. Example: reject a stated pass when a required control failed in the raw results.
+- **L180 Update attempt fields as a unit.** Preserve the original identity and start time on renewal and replace all attempt-specific fields on retry so records cannot mix executions. Example: clear the old finish time when assigning a fresh attempt ID.
+- **L184 Isolate test logs from live state.** Redirect shared log destinations for every test so fake events never trigger real automation. Example: use a per-test temporary directory for job and learning records.
+  Enforced by `tools/conftest.py` (`_private_logs`).

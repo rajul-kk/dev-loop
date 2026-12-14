@@ -1,0 +1,20 @@
+# Code lints: jobs and shared resources
+Check resource estimates, admission, failure handling and recovery before scheduling work.
+
+- **L11 Set limits from measured peaks.** Measure the whole job at representative load and record the source and margin because one worker's peak can understate concurrent demand. Example: size a reservation from the combined memory of a worker pool during a pilot.
+- **L13 Build lookup structures outside hot loops.** Index stable data once because rescanning or rebuilding it for every item can turn linear work into quadratic work. Example: build a set of eligible IDs before filtering a batch.
+- **L34 Require positive evidence of completion.** Check the tool's success signal, error fields and required outputs because a clean exit can accompany a partial result. Example: reject an export that exits successfully but lacks its final record.
+- **L41 Stop when resource admission fails.** Check the grant before starting work so an unavailable lock, slot or quota cannot be bypassed. Example: exit without launching a worker when the scheduler returns no reservation ID.
+- **L54 Cache only recognized outcomes.** Distinguish expected domain failures from infrastructure errors so a transient crash cannot become a permanent answer. Example: cache a proven no-solution result but retry a failed connection under the retry policy.
+- **L64 Bound retries and clean up on exhaustion.** Retry transient failures within an attempt or time budget, then withdraw pending claims and report a distinct failure so work cannot hang or strand tickets. Example: poll again after a busy lock but cancel the ticket at the deadline.
+  Enforced by `dispatch.wait` for transient lock contention (`test_wait_polls_on_through_a_busy_queue_lock`).
+- **L69 Apply one deadline to every job step.** Limit each child to the remaining budget, record timeout status and stop the owned process group if necessary so no orphan consumes resources. Example: give the final analysis only the time left after setup and reserve time to save its status.
+- **L86 Measure failed work as well as successes.** Record cost before cleanup on every exit and distinguish warm from cold runs because success-only timings bias future estimates. Example: save elapsed time and cache state for a timed-out partition before removing scratch data.
+- **L117 Check the full checkpoint before skipping work.** Validate data and required metadata together because interruption can leave a plausible but incomplete file. Example: publish a completion marker last and verify both the data digest and metadata on resume.
+- **L137 Check the limit the worker will actually receive.** Compare projected peak use with effective runtime and scheduler limits because host capacity may not be available to the job. Example: refuse a batch whose estimated memory exceeds its container allowance.
+- **L139 Prepare the log before a detached launch.** Create its parent directory and check that the log opens so redirection failure cannot look like a running job. Example: abort visibly on an unwritable log destination before starting the worker.
+  Enforced by `with_slot.sh` for log directory creation; check failure reporting separately.
+- **L154 Account for unconsumed grants and preserve queue order.** Deduct reservations not yet reflected in free capacity and hold later requests in a blocked class so racing workers cannot overbook or jump the queue. Example: defer a second request while the first worker is still allocating its memory.
+  Enforced by `slots.py acquire` and `dispatch.py tick` (`test_queue_counts_new_grants_across_waiters`, `test_queue_keeps_order_within_a_full_class`).
+- **L157 Verify liveness before relaunching.** Look up the original execution by its own ID because a quiet worker may still be waiting or computing. Example: skip an automatic restart when the supervisor still lists that run as active.
+  Enforced by `resume.due` (`test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once`).
