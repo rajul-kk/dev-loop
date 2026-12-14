@@ -129,7 +129,7 @@ def learning_section():
     import learn
     try:
         learn.scan()
-    except SystemExit as exc:    # a scan killed by a hook timeout leaves its lock for up to 60 s
+    except SystemExit as exc:    # another session's scan holds the lock
         return {"line": f"{learn.summary(learn.report())} | scan skipped: {exc}"}
     return {"line": learn.summary(learn.report())}
 

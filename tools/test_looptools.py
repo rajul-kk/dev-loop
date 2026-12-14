@@ -20,6 +20,7 @@ import learn  # noqa: E402
 import memlint  # noqa: E402
 import receipts  # noqa: E402
 import slots  # noqa: E402
+from stalelock import lock_held  # noqa: E402
 import taskgraph  # noqa: E402
 
 
@@ -518,20 +519,16 @@ def test_claims_keep_other_agents_off_until_they_expire(tmp_path):
     assert c["took_over_from"] == "opus"
     tg.finish(p, "a", "done", "rev", at=later)
     assert "claim" not in tg.load(p)["a"] and tg.ready(tg.load(p)) == ["b"]
-    assert not (tmp_path / "tasks.json.lock").exists() and not (tmp_path / "tasks.json.tmp").exists()
+    assert not lock_held(tmp_path / "tasks.json.lock") and not (tmp_path / "tasks.json.tmp").exists()
 
 
-def test_claim_refuses_done_and_stale_lock_is_broken(tmp_path):
-    import os as _os
+def test_claim_refuses_done_and_a_dead_holders_lock_file_does_not_block(tmp_path):
     import taskgraph as tg
     p = tmp_path / "tasks.json"
     p.write_text(json.dumps({"tasks": {"a": {"deps": [], "status": "done"}}}), encoding="utf-8")
-    lock = tmp_path / "tasks.json.lock"
-    lock.write_text("")
-    _os.utime(lock, (time.time() - 120, time.time() - 120))                          # a dead holder's lock
+    (tmp_path / "tasks.json.lock").write_text("")                                     # left by a holder that exited
     with pytest.raises(SystemExit, match="is done"):
         tg.claim(p, "a", "opus")
-    assert not lock.exists()
 
 
 # ---- ambitions ----
@@ -977,7 +974,7 @@ def test_scan_turns_failed_jobs_and_fail_verdicts_into_incidents_once(tmp_path, 
     assert {r["key"] for r in learn.open_incidents(log)} == {"g2|rc", "g3|FAIL"}
     ev.write_text(json.dumps({"t": t, "job": "g4", "event": "end", "rc": "1"}), encoding="utf-8")
     held = []
-    monkeypatch.setattr(learn, "incident", lambda *a, **k: held.append(Path(f"{log}.lock").exists()))
+    monkeypatch.setattr(learn, "incident", lambda *a, **k: held.append(lock_held(f"{log}.lock")))
     learn.scan(ev, log)
     assert held == [True]                                                          # check-and-append under the lock
 
