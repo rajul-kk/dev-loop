@@ -92,18 +92,7 @@ def test_queue_timeout_racing_a_grant_keeps_the_grant_or_leaves_no_holder(tmp_pa
     assert [h["job"] for h in slots.holders(tmp_path)] == ["g"] and dispatch.waiting(tmp_path) == []
 
 
-@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason="G1: a live holder past 60 s loses the lock")
-def test_a_slow_live_holder_keeps_the_graph_lock(tmp_path):
-    path = tmp_path / "tasks.json"
-    tg.save(path, {"t": {"status": "todo"}})
-    with tg.locked(path):
-        old = time.time() - 120
-        os.utime(f"{path}.lock", (old, old))
-        with pytest.raises(SystemExit, match="is held"), tg.locked(path, wait_s=0.5):
-            pytest.fail("a second writer entered while the first still held the lock")
-
-
-def test_a_holder_killed_mid_write_leaves_the_graph_whole_and_its_lock_stale(tmp_path):
+def test_a_slow_holder_keeps_the_lock_and_a_killed_one_frees_it_leaving_the_graph_whole(tmp_path):
     path = tmp_path / "tasks.json"
     tg.save(path, {"t": {"status": "todo"}})
     before = path.read_bytes()
@@ -116,15 +105,17 @@ def test_a_holder_killed_mid_write_leaves_the_graph_whole_and_its_lock_stale(tmp
                               stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == "ready"
+        old = time.time() - 120                   # older than the 60 s after which the age rule broke a lock
+        os.utime(f"{path}.lock", (old, old))
+        with pytest.raises(SystemExit, match="is held"), tg.locked(path, wait_s=0.5):
+            pytest.fail("a second writer entered while a live holder held the lock")
     finally:
         holder.kill()
         holder.wait(timeout=10)
         holder.stdout.close()
     assert path.read_bytes() == before and json.loads(before)
-    with pytest.raises(SystemExit, match="is held"), tg.locked(path, wait_s=0.3):
+    with tg.locked(path, wait_s=0.5):
         pass
-    old = time.time() - 120
-    os.utime(f"{path}.lock", (old, old))
     assert tg.claim(path, "t", "b")["agent"] == "b" and json.loads(path.read_text())["tasks"]["t"]["status"] == "running"
 
 

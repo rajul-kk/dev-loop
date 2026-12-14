@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import eventlog
-from stalelock import break_stale
+from stalelock import try_lock
 
 LEASE_H = 4.0
 
@@ -117,8 +117,8 @@ def serve(path, tid, aid):
 
 
 class locked:
-    """Exclusive lock beside the file (O_EXCL lock file), held across load-change-save; a lock older than 60 s is
-    stale (its holder died) and is broken."""
+    """Exclusive OS lock on a file beside `path`, held across load-change-save; the OS drops it when the holder exits,
+    so a slow live holder keeps it and a dead one never blocks."""
 
     def __init__(self, path, wait_s=10.0):
         self.lock, self.wait_s = Path(f"{path}.lock"), wait_s
@@ -127,21 +127,20 @@ class locked:
         end = time.monotonic() + self.wait_s
         while True:
             try:
-                os.close(os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-                return self
-            except FileExistsError:
-                if break_stale(self.lock, 60):
-                    continue
-                if time.monotonic() > end:
-                    raise SystemExit(f"{self.lock} is held; try again") from None
+                self.fh = try_lock(self.lock)
             except PermissionError:
-                # Windows reports a lock file pending deletion as access denied.
+                # Windows denies opening a file that age-based code is deleting or a scanner holds: wait it out
                 if os.name != "nt" or time.monotonic() > end:
                     raise
+                self.fh = None
+            if self.fh:
+                return self
+            if time.monotonic() > end:
+                raise SystemExit(f"{self.lock} is held; try again")
             time.sleep(0.1)
 
     def __exit__(self, *_):
-        self.lock.unlink(missing_ok=True)
+        self.fh.close()
 
 
 def now():
