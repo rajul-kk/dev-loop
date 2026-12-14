@@ -165,6 +165,7 @@ names a missing module, drop only its mechanism and keep the step (a gate is sti
 | `extensions/` | add-ons with their own tools and tests, on per project: `orchestration-ext` |
 | `tools/` | stdlib Python tools and their tests; what each does is in `tools/README.md` |
 | `studies/` | registrations of the studies that test the loop's own claims, committed before each scored run |
+| `lints/` | 89 starter lints (architecture and code), copied into `memory_dir` on install when it has no `INDEX.md` yet; your learning step widens and adds to them there |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the harness tool for each verb the skills name. The skills never hold these values |
 
@@ -239,7 +240,7 @@ The guards stop honest mistakes, not a determined agent (one that sets `GIT_INDE
 | my commit queue and push scheduler (`queue.py`, `timer.py`, `push_schedule.py`) | skip the `commit-queue` module, or point it at your own scheduler |
 | `untangle-codebase` ([caldoai/skills](https://github.com/caldoai/skills), MIT) | install step 4, or point devloop's step 4 at another refactor skill |
 | the ponytail plugin | install step 4 |
-| my memory folder (lints, facts, history) | point `memory_dir` at your own folder with an `INDEX.md`; `memlint.py` checks it |
+| my memory folder (my full lint history, facts, decisions) | the starter set in `lints/` is seeded into an empty `memory_dir`; a folder that already has an `INDEX.md` is left as it is |
 
 ## Credits
 
