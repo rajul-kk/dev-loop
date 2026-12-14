@@ -11,8 +11,8 @@ from stackconfig import CFG
 
 
 def available(root):
-    """{name: folder} of every skill on disk: core/* and modules/*."""
-    return {p.name: p for part in ("core", "modules") if (root / part).is_dir()
+    """{name: folder} of every skill on disk: core/*, modules/* and extensions/*."""
+    return {p.name: p for part in ("core", "modules", "extensions") if (root / part).is_dir()
             for p in sorted((root / part).iterdir()) if p.is_dir() and not p.name.startswith(".")}
 
 
@@ -45,7 +45,8 @@ def check(root=None, harnesses=None, modules=None):
     harnesses = [Path(h) for h in (CFG["harness_skill_dirs"] if harnesses is None else harnesses)]
     modules = CFG["modules"] if modules is None else modules
     out, on_disk = [], available(root)
-    out += [f"module {m!r} in the config does not exist under {root / 'modules'}" for m in modules if m not in on_disk]
+    out += [f"module {m!r} in the config does not exist under {root / 'modules'} or {root / 'extensions'}"
+            for m in modules if m not in on_disk]
     for n, d in on_disk.items():
         f = d / "SKILL.md"
         if not f.exists():

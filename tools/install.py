@@ -80,9 +80,10 @@ def hooks_wanted(settings, tools=HERE):
     new = json.loads(json.dumps(settings))
     hooks = new.setdefault("hooks", {})
     for event, matcher, name, timeout in HOOKS:
-        cmd = f"python {(Path(tools) / 'hooks.py').as_posix()} {name}"
+        script = (Path(tools) / "hooks.py").as_posix()
+        cmd = f'python "{script}" {name}' if " " in script else f"python {script} {name}"
         entries = hooks.setdefault(event, [])
-        mine = [e for e in entries if any(f"hooks.py {name}" in h.get("command", "") for h in e.get("hooks", []))]
+        mine = [e for e in entries if any(f"hooks.py {name}" in h.get("command", "").replace('"', '') for h in e.get("hooks", []))]
         entry = {"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]}
         if matcher:
             entry = {"matcher": matcher, **entry}
@@ -146,13 +147,14 @@ BEGIN, END = "<!-- devstack:always-on BEGIN (written by install.py from ALWAYS.m
 
 
 def instructions_plan(cfg, root, modules=()):
-    """The always-on rules (ALWAYS.md, plus modules/<m>/ALWAYS.md for each installed module) as a marked block in
+    """The always-on rules (ALWAYS.md, plus <m>/ALWAYS.md for each installed module or extension) as a marked block in
     each harness's global instruction file, so harnesses without our hooks or skills still carry the hard rules;
     text outside the block is kept."""
     src = root / "ALWAYS.md"
     if not src.exists():
         return []
-    parts = [src] + [p for m in modules if (p := root / "modules" / m / "ALWAYS.md").exists()]
+    on_disk = skillcheck.available(root)
+    parts = [src] + [p for m in modules if m in on_disk and (p := on_disk[m] / "ALWAYS.md").exists()]
     body = "\n".join(p.read_text(encoding="utf-8").strip() for p in parts)
     for key in ("tools_dir", "skills_dir"):
         body = body.replace("{" + key + "}", Path(cfg.get(key, root)).as_posix())
@@ -251,7 +253,7 @@ def main(argv=None):
     root = Path(cfg["skills_dir"])
     modules = cfg["modules"]
     if a.modules:
-        on_disk = [n for n, p in skillcheck.available(root).items() if p.parent.name == "modules"]
+        on_disk = [n for n, p in skillcheck.available(root).items() if p.parent.name != "core"]
         modules = on_disk if a.modules == "all" else a.modules.split(",")
         unknown = sorted(set(modules) - set(on_disk))
         if unknown:

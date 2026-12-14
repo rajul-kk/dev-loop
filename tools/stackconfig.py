@@ -1,6 +1,7 @@
 """Per-machine settings: `~/.devstack.json` (or $DEVSTACK_CONFIG) over portable defaults."""
 import json
 import os
+import sys
 from pathlib import Path
 
 HOME = Path.home()
@@ -23,6 +24,7 @@ DEFAULTS = {
                           "CURSOR_AGENT", "DEVSTACK_AGENT"],   # env names (prefixes) that mark an agent shell
     "stop_nudges": 8,                                         # times per session the Stop hook sends it back to work (0: off)
     "resume_idle_min": 30,                                    # resume.py: a session idle this long with work left is due
+    "session_adapter": "",                                   # optional absolute path to session discovery functions
     "resume_cmd": [],                                         # resume.py run: argv with {session} {prompt} {cwd} {account}; empty: check only
     "resume_env": {},                                         # resume.py run: extra env vars, same fields (e.g. the account's config dir)
     "resume_max_per_day": 6,                                  # resume.py run: launches in any 24 h, across all sessions
@@ -32,9 +34,13 @@ DEFAULTS = {
     "modules": [],                                            # optional skill modules installed (modules/<name>)
     "services": {},                                           # name -> {start: argv, cwd, lock [+ marker] | every_min}
     "agents": {},                                             # name -> {roles: [best first], channel}
-    "away_powers": [],
-    "budgets": {},                                            # usage.py: resource -> {limit, per: 5h|7d, warn: 0.8}; warns only                                        # owner decisions an agent may take while the owner is away
+    "away_powers": [],                                        # owner decisions an agent may take while the owner is away
+    "notify": [],
+    "quiet_hours": [],
+    "budgets": {},                                            # usage.py: resource -> {limit, per: 5h|7d, warn: 0.8}; warns only
+    "orchestration": [],                                      # project folders opted in to the orchestration-ext extension
 }
+EXT = "orchestration-ext"
 
 
 def config_path():
@@ -44,6 +50,9 @@ def config_path():
 def load(path=None):
     path = Path(path) if path else config_path()
     cfg = dict(DEFAULTS)
+    here = Path(__file__).resolve().parent
+    if here.parent.name == "versions" and (here / "tested.json").is_file():
+        cfg["tools_dir"] = str(here.parent.parent / "bin")
     if path.exists():
         mine = json.loads(path.read_text(encoding="utf-8"))
         unknown = sorted(set(mine) - set(DEFAULTS))
@@ -54,3 +63,24 @@ def load(path=None):
 
 
 CFG = load()
+
+
+def ext_tools():
+    """The orchestration extension's tools folder, on sys.path, or None when this machine has not installed it."""
+    p = Path(CFG["skills_dir"]) / "extensions" / EXT / "tools"
+    if EXT not in CFG["modules"] or not p.is_dir():
+        return None
+    if str(p) not in sys.path:
+        sys.path.append(str(p))
+    return p
+
+
+def ext_project(folder):
+    """True when `folder` is inside a project listed under "orchestration" in the config."""
+    f = Path(folder).resolve()
+    return any(f == (p := Path(o).resolve()) or p in f.parents for o in CFG["orchestration"])
+
+
+def ext_on(cwd=None):
+    """True when the extension is installed and `cwd` (default: the current folder) is in an opted-in project."""
+    return ext_tools() is not None and ext_project(cwd or os.getcwd())
