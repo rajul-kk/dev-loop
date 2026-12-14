@@ -27,6 +27,13 @@ def emit(job, event, log=None, **details):
     except FileNotFoundError:
         pass
     rec = {"t": datetime.now().isoformat(timespec="seconds"), "job": job, "event": event, **details}
+    if log == LOG:
+        import resumestate
+        try:
+            resumestate.observe(rec)
+        except (OSError, ValueError, KeyError, TypeError, SystemExit) as exc:
+            # A broken resume store must not swallow the completion that other waiters need.
+            print(f"resume state update failed: {exc}", file=sys.stderr)
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, default=str) + "\n")
     return rec

@@ -2,6 +2,8 @@
 
 CLI: python resume.py check | run [tasks.json]   (default: every project a session worked in over the last 3 days)
 """
+import importlib.util
+from functools import lru_cache
 import json
 import os
 import subprocess
@@ -13,17 +15,57 @@ import eventlog
 import flags
 import hooks
 import launch
+import resumestate
 import taskgraph
 from stackconfig import CFG
 
-LAUNCHED = Path(CFG["events_log"]).parent / "resume.json"
 RENEW_H = 1  # a live session's claim is renewed once it has less than this left
 PROMPT = ("Resumed by resume.py after this session went idle with work left. Use devloop: read handoff.md and "
           "{snap}, run `taskgraph.py {tasks} plan`, then carry on with the tasks you hold or the next free one.")
 
 
+@lru_cache(maxsize=1)
+def load_adapter(filename):
+    """Optional owner-supplied session discovery, identity and liveness functions."""
+    if not filename:
+        return None
+    if not Path(filename).is_absolute():
+        raise ValueError("session_adapter must be an absolute Python file path")
+    spec = importlib.util.spec_from_file_location("devloop_session_adapter", filename)
+    if not spec or not spec.loader:
+        raise ValueError("session_adapter must be a Python file")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for name in ("transcripts", "identity", "running"):
+        if not callable(getattr(module, name, None)):
+            raise ValueError(f"session_adapter needs {name}()")
+    return module
+
+
+def adapter():
+    return load_adapter(CFG["session_adapter"])
+
+
+def transcripts(prefix=""):
+    if source := adapter():
+        return [Path(p) for p in source.transcripts(prefix)]
+    return [p for acct in CFG["account_dirs"] for p in Path(acct).glob(f"projects/*/{prefix}*.jsonl")]
+
+
+def identity(tr):
+    """Full session id, last working directory and account for an activity file."""
+    if source := adapter():
+        return source.identity(tr)
+    cwd = next((e["cwd"] for e in reversed(eventlog.tail(50, tr, 1 << 18)) if e.get("cwd")), None)
+    return tr.stem, cwd, str(tr.parents[2])
+
+
+def is_running(tr, running):
+    return (identity(tr)[0] if adapter() else tr.stem) in running
+
+
 def transcript(sid8):
-    found = [p for acct in CFG["account_dirs"] for p in Path(acct).glob(f"projects/*/{sid8}*.jsonl")]
+    found = transcripts(sid8)
     return max(found, key=lambda p: p.stat().st_mtime, default=None)
 
 
@@ -33,18 +75,22 @@ def graphs(now=None, days=3):
     cutoff = (now or datetime.now()).timestamp() - days * 86400
     found = {Path(p) for p in [CFG["tasks"], *(e.get("tasks") for e in eventlog.tail(0) if e.get("job") == "taskgraph")]
              if p and Path(p).is_file()}
-    for acct in CFG["account_dirs"]:
-        for tr in Path(acct).glob("projects/*/*.jsonl"):
-            if tr.stat().st_mtime < cutoff:
-                continue
-            cwd = next((e["cwd"] for e in reversed(eventlog.tail(50, tr, 1 << 18)) if e.get("cwd")), None)
-            if cwd and (path := hooks.project_tasks(cwd)):
-                found.add(path)
+    for tr in transcripts():
+        if tr.stat().st_mtime < cutoff:
+            continue
+        _, cwd, _ = identity(tr)
+        if cwd and (path := hooks.project_tasks(cwd)):
+            found.add(path)
     return sorted(found)
 
 
 def running_cmdlines():
-    """Every running process's command line, joined: a live agent names its session id there."""
+    """Live session IDs from the adapter, or process command lines for the default harness."""
+    if source := adapter():
+        ids = source.running()
+        if isinstance(ids, str):
+            raise ValueError("session_adapter.running() must return a collection of full ids")
+        return set(ids)
     cmd = (["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object CommandLine"]
            if sys.platform == "win32" else ["ps", "-eo", "args"])
     return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
@@ -57,7 +103,7 @@ def due(path, now=None, idle_min=None):
     tasks = taskgraph.load(path)
     agents = {c[1] for v in tasks.values() if (c := taskgraph.claim_state(v))} | {
         v["ended_by"] for v in tasks.values() if v.get("ended_by")}
-    events, graph = eventlog.tail(0), Path(path).resolve().as_posix()
+    state, graph = resumestate.read(), Path(path).resolve().as_posix()
     out, running = [], None
     for sid8 in sorted({a.rsplit(":", 1)[-1] for a in agents if ":" in a}):
         left = hooks.work_left(tasks, sid8)
@@ -65,14 +111,11 @@ def due(path, now=None, idle_min=None):
         if not left or not (left[0] or left[1]) or tr is None:
             continue
         idle = (now.timestamp() - tr.stat().st_mtime) / 60
-        stops = [e for e in events if e.get("job") == "stop-guard" and e.get("session") == sid8]
-        parked = stops[-1]["t"] if stops and stops[-1]["event"] == "stopped" else None
-        woke = parked and any(e["t"] >= parked and (e.get("event") in eventlog.FINISHED or (
-            e.get("event") == "done" and e.get("tasks") == graph)) for e in events)
-        if idle < idle_min or (parked and not woke):
+        woke = sid8 in state["parked"]
+        if idle < idle_min or resumestate.parked(state, sid8, graph):
             continue
         running = running_cmdlines() if running is None else running
-        if tr.stem in running:
+        if is_running(tr, running):
             continue
         why = f"holds {', '.join(left[0])}" if left[0] else f"free: {', '.join(left[1][:3])}"
         out.append((sid8, tr, round(idle), why + (" (a job or task finished since its reasoned stop)" if woke else "")))
@@ -87,7 +130,7 @@ def upkeep(path, running, now=None):
         tr = transcript(st[1].rsplit(":", 1)[-1]) if st and ":" in st[1] else None
         if tr is None:      # unclaimed, or a holder with no transcript here to judge it by
             continue
-        idle_h, alive = (at.timestamp() - tr.stat().st_mtime) / 3600, tr.stem in running
+        idle_h, alive = (at.timestamp() - tr.stat().st_mtime) / 3600, is_running(tr, running)
         try:
             if alive and idle_h < taskgraph.LEASE_H and datetime.fromisoformat(st[2]) - at < timedelta(hours=RENEW_H):
                 taskgraph.claim(path, tid, st[1], renew=True, at=at)
@@ -103,9 +146,7 @@ def upkeep(path, running, now=None):
 
 
 def launched_today(now):
-    cut = (now - timedelta(days=1)).isoformat(timespec="seconds")
-    return sum(e.get("job") == "resume" and e.get("event") == "launched" and e.get("t", "") >= cut
-               for e in eventlog.tail(0))
+    return len(resumestate.recent(resumestate.read(), now))
 
 
 def run(paths, now=None):
@@ -119,19 +160,21 @@ def run(paths, now=None):
         if pause := hooks.session_pause(path, sid8):
             print(f"{sid8} not launched: paused by the owner ({flags.describe(pause)})", file=sys.stderr)
             continue
-        def step(last):
-            recent = last.get("t") and (now - datetime.fromisoformat(last["t"])).total_seconds() < CFG["resume_idle_min"] * 60
-            return None if recent else {"t": now.isoformat(timespec="seconds")}
-        if hooks.session_entry(LAUNCHED, sid8, step) is None:
-            continue
-        cwd = next((e["cwd"] for e in reversed(eventlog.tail(50, tr)) if e.get("cwd")), str(Path(path).parent))
+        session, cwd, account = identity(tr)
+        cwd = cwd or str(Path(path).parent)
         prompt = PROMPT.format(snap=hooks.snapshot_path(Path(path), sid8), tasks=Path(path).as_posix())
-        fill = dict(session=tr.stem, prompt=prompt, cwd=cwd, account=str(tr.parents[2]))
+        fill = dict(session=session, prompt=prompt, cwd=cwd, account=account)
         cmd = [a.format(**fill) for a in CFG["resume_cmd"]]
         env = dict(os.environ, **{k: v.format(**fill) for k, v in CFG["resume_env"].items()})
-        log = open(LAUNCHED.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8")
-        launch.spawn(cmd, cwd=cwd, out=log, env=env)
-        eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why)
+        if not resumestate.reserve(sid8, Path(path).resolve().as_posix(), now, CFG["resume_max_per_day"], CFG["resume_idle_min"]):
+            continue
+        try:
+            with open(eventlog.LOG.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8") as log:
+                launch.spawn(cmd, cwd=cwd, out=log, env=env)
+        except OSError:
+            resumestate.cancel(sid8, now)
+            raise
+        eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why, reserved=True)
         return sid8
     return None
 
