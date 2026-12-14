@@ -1,0 +1,34 @@
+{
+ "paths": [
+  "tools",
+  "extensions/orchestration-ext/tools"
+ ],
+ "roots": [
+  "tools",
+  "extensions/orchestration-ext/tools"
+ ],
+ "external": [
+  "pytest"
+ ],
+ "tests": [
+  "tools/test_looptools.py::test_ready_and_bottlenecks",
+  "tools/test_looptools.py::test_hidden_needless_and_volatile_links",
+  "tools/test_looptools.py::test_events_state_and_rotation",
+  "tools/test_looptools.py::test_plan_waves_and_shared_resources",
+  "tools/test_looptools.py::test_cycles_and_unknown_deps_are_reported",
+  "tools/test_looptools.py::test_queue_grants_in_request_order",
+  "tools/test_looptools.py::test_receipts_follow_content"
+ ],
+ "outputs": [],
+ "policy": {
+  "allowed": {
+   "tools/stackconfig.py": [],
+   "tools/codegraph.py": [
+    "tools/boundaries.py"
+   ],
+   "tools/boundaries.py": [],
+   "tools/buildreport.py": []
+  },
+  "exceptions": []
+ }
+}
