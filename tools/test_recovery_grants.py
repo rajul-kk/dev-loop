@@ -10,6 +10,7 @@ import handoffs
 import pytest
 import slots
 import stackconfig
+import taskgraph
 
 
 @pytest.mark.parametrize("partial", [False, True])
@@ -113,16 +114,22 @@ def test_power_requires_live_matching_grant(monkeypatch, tmp_path):
     assert flags.can("retry", scopes, now=START + timedelta(hours=1)) is None
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="G2: quota and availability are separate writes")
-def test_quota_crash_keeps_agent_out_of_selection(worker, monkeypatch):
-    def crash(*args):
-        raise OSError("availability write interrupted")
+@pytest.mark.parametrize("crashed", ["agents-state.json", "handoffs.json"])
+def test_quota_crash_keeps_agent_out_of_selection(worker, monkeypatch, crashed):
+    """A crash at either write never leaves a quota handoff whose agent is still selectable, and the retry completes."""
+    write = taskgraph.write_atomic
+
+    def crash(path, text):
+        if Path(path).name == crashed:
+            raise OSError("write interrupted")
+        write(path, text)
 
     handoffs.send("old", worker, now=START)
     with monkeypatch.context() as fault:
-        fault.setattr(handoffs.agents, "down", crash)
-        with pytest.raises(OSError, match="availability write interrupted"):
+        fault.setattr(taskgraph, "write_atomic", crash)
+        with pytest.raises(OSError, match="write interrupted"):
             handoffs.mark("old", "quota", now=START)
-    if handoffs.load()["old"]["state"] != "quota":
-        pytest.fail("crash did not occur after the quota write")
-    assert worker not in handoffs.agents.for_role("review", now=START)
+    quota = handoffs.load()["old"]["state"] == "quota"
+    assert not (quota and worker in handoffs.agents.for_role("review", now=START))
+    handoffs.mark("old", "quota", now=START)
+    assert handoffs.load()["old"]["state"] == "quota" and worker not in handoffs.agents.for_role("review", now=START)
