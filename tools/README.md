@@ -46,7 +46,7 @@ Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` ar
 - **Claims:** `claim` sets the task running with `{agent, attempt, at, until}` and is refused while another agent's
   claim is live. The attempt id, and `at`, its start, are new when the work changes hands or is claimed again after expiry;
   `renew` keeps both, and on a task without `acceptance` it also works after expiry. `renew` extends your own; `done`, `drop` and `release` end it (with an agent named, recorded as `ended_by`). An expired claim can be taken over;
-  `check` lists it. Reviewers only read and never claim. Writes are atomic under a lock file. Each claim and renew
+  `check` lists it. Reviewers only read and never claim. Writes are atomic under an OS lock on `<file>.lock`; the file stays, so a project repo ignores `*.lock`. Each claim and renew
   is also an event-log line naming the graph, which is how `resume.py` finds every project's graph.
 - **Acceptance evidence:** a task with `acceptance` (set `{}` before claiming) is protected. Claim prints its
   attempt id; `renew TASK AGENT HOURS ID`, `release`, `drop` and `done TASK AGENT ID` need that id. `renew`, `drop`
@@ -348,5 +348,6 @@ first. With no config file, `--apply` writes `~/.devstack.json` with the default
 ## stackconfig.py and stalelock.py
 
 `stackconfig` reads `~/.devstack.json` (or `$DEVSTACK_CONFIG`) over defaults under the home folder; unknown keys
-are an error, so a typo can't fall back to a default silently. `stalelock` renames a stale lock to a unique name
-before deleting it, so only one waiter wins, and puts it back if a live holder took it meanwhile.
+are an error, so a typo can't fall back to a default silently. `stalelock` holds OS file locks (`taskgraph.locked`, services) and,
+for the slot directories, renames a stale lock to a unique name before deleting it, so only one waiter wins, and puts it back
+if a live holder took it meanwhile.
