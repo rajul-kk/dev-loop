@@ -52,7 +52,7 @@ def worker(monkeypatch):
 
 
 @pytest.mark.parametrize("initial", ("sent", *MARKS))
-@pytest.mark.parametrize("script", product(STEPS, repeat=2))
+@pytest.mark.parametrize("script", list(product(STEPS, repeat=2)))
 def test_handoff_scripts(worker, initial, script):
     """Marks target the old attempt, even after a fresh retry."""
     now = START
