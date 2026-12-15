@@ -146,6 +146,56 @@ def test_stale_holders_are_dropped(tmp_path):
     assert slots.holders(tmp_path) == []
 
 
+def test_a_tick_with_nothing_queued_clears_a_dead_holder(tmp_path):
+    (tmp_path / "slots").mkdir()
+    dead = dict(id="dead", job="j", cls="medium", ram_gb=1, expected_min=30, pid=999999,
+                start=datetime.now().isoformat(timespec="seconds"))
+    (tmp_path / "slots" / "dead.json").write_text(json.dumps(dead))
+    assert dispatch.tick(tmp_path, lambda: (15.7, 12.0)) == []
+    assert not (tmp_path / "slots" / "dead.json").exists()
+
+
+def test_a_grant_whose_tick_died_before_the_ticket_write_is_adopted(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    mem = lambda: (15.7, 12.0)
+    t = dispatch.request("a", "heavy", 1, 30, os.getpid(), root=tmp_path, mem=mem)[0]
+    real = dispatch._write
+
+    def die(*_a):
+        raise SystemExit("tick process killed")      # the slot is written, the ticket is not (P2 admission d1-417)
+    monkeypatch.setattr(dispatch, "_write", die)
+    with pytest.raises(SystemExit):
+        dispatch.tick(tmp_path, mem)
+    monkeypatch.setattr(dispatch, "_write", real)
+    assert dispatch.wait(t, timeout_min=0, poll_s=0, root=tmp_path, mem=mem) == t
+    assert [h["id"] for h in slots.holders(tmp_path)] == [t]
+
+
+def test_an_adopted_heavy_grant_gets_its_owner_record_so_release_frees_the_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    mem = lambda: (15.7, 12.0)
+    t = dispatch.request("h", "heavy", 1, 30, os.getpid(), root=tmp_path, mem=mem)[0]
+    with monkeypatch.context() as m, pytest.raises(SystemExit):
+        m.setattr(slots, "write_owner", lambda *_a: (_ for _ in ()).throw(SystemExit("killed after the dir")))
+        dispatch.tick(tmp_path, mem)
+    assert (tmp_path / "heavy").is_dir() and not (tmp_path / "heavy" / "owner.txt").exists()
+    (tmp_path / "heavy" / "owner.txt").write_text("")              # or a crash left it empty
+    assert dispatch.wait(t, timeout_min=0, poll_s=0, root=tmp_path, mem=mem) == t
+    slots.release(t, root=tmp_path)
+    assert not (tmp_path / "heavy").exists()
+
+
+def test_adoption_comes_before_admission_order_and_needs_a_valid_matching_holder(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    me, mem = os.getpid(), (lambda: (15.7, 12.0))
+    big = dispatch.request("big", "heavy", 9, 30, me, root=tmp_path, mem=mem)[0]
+    small = dispatch.request("small", "light", 1, 30, me, root=tmp_path, mem=mem)[0]
+    slots.acquire("small", "light", 1, 30, me, root=tmp_path, mem=mem, from_queue=True, sid=small)   # dead tick's grant
+    (tmp_path / "slots" / f"{big}.json").write_text("{trunc")        # half a record: never adopted
+    granted = dict(dispatch.tick(tmp_path, lambda: (15.7, 3.0)))   # big is short of RAM and stops the ordered pass
+    assert granted == {small: small} and not dispatch.waiting(tmp_path)[0].get("sid")
+
+
 def test_queue_grants_in_request_order(tmp_path, monkeypatch):
     monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
     me, low, high = os.getpid(), (lambda: (15.7, 5.0)), (lambda: (15.7, 12.0))
@@ -211,7 +261,7 @@ def test_queue_keeps_order_within_a_full_class(tmp_path, monkeypatch):
     def release_after_class_check(*args, **kw):
         out = real(*args, **kw)
         calls.append(1)
-        if len(calls) == 2:                            # 1: inside a's acquire, 2: tick sees the class full
+        if len(calls) == 3:                            # 1: tick's prune, 2: inside a's acquire, 3: tick sees the class full
             slots.release(held.pop(), root=tmp_path)   # a medium job ends before b is examined
         return out
     monkeypatch.setattr(slots, "holders", release_after_class_check)
@@ -1472,7 +1522,7 @@ def test_park_and_budget_survive_rotation_and_concurrent_reservations(monkeypatc
         eventlog.emit("noise", "progress")
     assert resumestate.parked(resumestate.read(), "parked", "g")
     with ThreadPoolExecutor(2) as pool:
-        assert sum(pool.map(lambda sid: resumestate.reserve(sid, "g", now, 1, 30), ("a", "b"))) == 1
+        assert sum(pool.map(lambda sid: bool(resumestate.reserve(sid, "g", now, 1, 30)), ("a", "b"))) == 1
     eventlog.emit("later", "end")
     assert not resumestate.parked(resumestate.read(), "parked", "g")
     assert resume.launched_today(now) == 1 and resume.launched_today(now + timedelta(days=1)) == 0
@@ -1499,6 +1549,11 @@ def running():
     with pytest.raises(OSError, match="spawn failed"):
         resume.run([graph], later)
     assert not resume.launched_today(later)
+    seen = []                                   # production passes no time, so the stamp is read under the lock
+    with monkeypatch.context() as m:
+        m.setattr(resume, "datetime", type("Clock", (), {"now": staticmethod(lambda: later)}))
+        m.setattr(resume.resumestate, "reserve", lambda *a: seen.append(a[2]))
+        assert resume.run([graph]) is None and seen == [None]
     calls = []
     monkeypatch.setattr(resume.launch, "spawn", lambda cmd, **kw: calls.append(cmd))
     assert resume.run([graph], later) == "abcd1234"

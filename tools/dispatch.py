@@ -51,6 +51,20 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
     """Grant slots in request order; a job short of RAM holds back every later one, a full class only its own."""
     granted, full = [], set()
     with slots._Mutex(_queue(root)):
+        with slots._Mutex(root):    # clear dead holders, then adopt grants a dead tick made but never recorded
+            live = {h["id"]: h for h in slots.holders(root)}
+        for t in _tickets(root):
+            h = live.get(t["id"])
+            if not t.get("sid") and h and (h["job"], h["pid"]) == (t["job"], t["pid"]):
+                owner = root / "heavy" / "owner.txt"
+                if h["cls"] == "heavy" and f"slot: {h['id']}" not in (owner.read_text(encoding="utf-8")
+                                                                     if owner.exists() else ""):  # died before it
+                    with slots._Mutex(root):
+                        (root / "heavy").mkdir(exist_ok=True)
+                        slots.write_owner(root, h)
+                _write(root, dict(t, sid=t["id"]))
+                eventlog.emit(t["job"], "granted", slot=t["id"], ticket=t["id"], adopted=True)
+                granted.append((t["id"], t["id"]))
         for t in _tickets(root):
             if slots.pid_alive(t["pid"]) is False:
                 (_queue(root) / f"{t['id']}.json").unlink(missing_ok=True)
@@ -58,7 +72,7 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
             if t.get("sid") or t["cls"] in full:
                 continue
             sid = slots.acquire(t["job"], t["cls"], t["ram_gb"], t["expected_min"], t["pid"], root=root, mem=mem,
-                                from_queue=True)[0]
+                                from_queue=True, sid=t["id"])[0]
             if sid:
                 try:
                     _write(root, dict(t, sid=sid))

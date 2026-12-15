@@ -155,8 +155,8 @@ def decide(cls, ram_gb, live, total_gb, free_gb, heavy_dir_held):
     return True, "ok"
 
 
-def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb, from_queue=False):
-    """Slot id, or None and the reason; a caller with a pid takes its turn in dispatch.py's queue."""
+def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb, from_queue=False, sid=None):
+    """Slot id (sid if given), or None and the reason; a caller with a pid takes its turn in dispatch.py's queue."""
     if not from_queue:
         import dispatch  # here, not at the top: dispatch imports this module
         if pid:
@@ -174,16 +174,25 @@ def acquire(job, cls, ram_gb, expected_min, pid=None, root=ROOT, mem=memory_gb, 
         ok, why = decide(cls, float(ram_gb), live, total, free, heavy.exists())
         if not ok:
             return None, why
-        sid = uuid.uuid4().hex[:8]
+        sid = sid or uuid.uuid4().hex[:8]
         h = dict(id=sid, job=job, cls=cls, ram_gb=float(ram_gb), expected_min=float(expected_min), pid=pid,
                  start=datetime.now().isoformat(timespec="seconds"))
         (root / "slots").mkdir(parents=True, exist_ok=True)
-        (root / "slots" / f"{sid}.json").write_text(json.dumps(h), encoding="utf-8")
+        tmp = root / "slots" / f"{sid}.tmp"     # not *.json, so holders() never reads half a record
+        tmp.write_text(json.dumps(h), encoding="utf-8")
+        os.replace(tmp, root / "slots" / f"{sid}.json")
         if cls == "heavy":
             heavy.mkdir()
-            (heavy / "owner.txt").write_text(f"job: {job}\nslot: {sid}\npid: {pid}\nstart: {h['start']}\n"
-                                             f"expected_minutes: {expected_min}\n", encoding="utf-8")
+            write_owner(root, h)
         return sid, "ok"
+
+
+def write_owner(root, h):
+    """The heavy lock's owner record, which release checks before removing the lock."""
+    tmp = root / "heavy" / "owner.tmp"
+    tmp.write_text(f"job: {h['job']}\nslot: {h['id']}\npid: {h['pid']}\nstart: {h['start']}\n"
+                   f"expected_minutes: {h['expected_min']}\n", encoding="utf-8")
+    os.replace(tmp, root / "heavy" / "owner.txt")
 
 
 def release(sid, root=ROOT, rc=None):
