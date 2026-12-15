@@ -54,15 +54,16 @@ Read it at session start and at each loop step (`devloop.py status`, also printe
   agents; the session id is the harness's, never a thread id, or the hooks can't see it). Refused: another agent
   holds it; take another task or review it read-only.
 - `renew` a long task; end with `done <id> <agent-id>`, `drop` or `release`. A goal with no task gets one first.
-- Delegated work is claimed for the agent doing it (`<agent>:<thread id first 8>`) and the brief names the task and
+- Delegated work is claimed for the agent doing it (`<agent>:h-<handoff id>`, the whole id: every harness has one,
+  and the `h-` keeps it from matching a session id or transcript name) and the brief names the task and
   claim. The hooks and `resume.py` find no session for it and leave it alone: claim enough hours, renew it
   yourself, end it when the work passes the loop. A review never claims, and never edits a claimed task's files. Who may edit which files is the claim plus
   the brief's named paths; log it in `context.md`.
 
 ## Agents
 
-The registry (`devloop.py agents list`) names each agent, its roles best first and its channel (a thread id or a
-delegation tool); LOCAL adds the main agent and its limits. `agents for <role>` names who to send to, first one
+The registry (`devloop.py agents list`) names each agent, its roles best first and its channel (a thread id, or a
+delegation route: the tool plus provider and model); LOCAL adds the main agent and its limits. `agents for <role>` names who to send to, first one
 first. The main agent is the only one that commits; the others write files and report.
 
 | Role | Does | Never |
@@ -80,12 +81,16 @@ over its context: say so to the owner (a compact is theirs to run on a shared th
 
 ## Handing work to another agent
 
-1. Read the thread's tail first if this session hasn't, so the brief doesn't repeat or contradict it.
+1. Read the thread's tail first if this session hasn't, so the brief doesn't repeat or contradict it (a
+   delegation route has no thread before the send).
 2. Pick a fresh id for every attempt, including retries. Record it: `devloop.py handoffs send <id> <agent> [--kind review|triage|work] [--task <id>] [--due 45m]`. It
    prints the line the brief ends with; the recipient runs it when done.
 3. Send the full brief below, ending with that line, on the agent's channel (a shared thread: queue, never a fresh
-   context; LOCAL's channel note says which). Each message stands alone: the other agent has no memory of this session.
-4. Wait: `devloop.py handoffs wait <id>` in the background, and work on meanwhile; never poll in a loop, never
+   context; LOCAL's channel note says which). A delegation route (an orchestrator's delegate tool with a provider
+   and model, such as T3 Code's `delegate_task`) starts a new child for every brief, re-checks included; never send
+   a new brief into an older child's thread. Each message stands alone: the other agent has no memory of this session.
+4. Wait: `devloop.py handoffs wait <id>` in the background (a delegation route whose completion wakes me needs none:
+   follow its own `next`), and work on meanwhile; never poll in a loop, never
    interrupt a thread busy on another task. The end line only wakes me, and a run can fail after it or reply after
    its due time: the thread says whether a reply exists. Record it: `handoffs mark <id> replied`, or `quota` /
    `failed` with the error (above). A reply arriving after `failed` is marked `replied` then and triaged as usual.

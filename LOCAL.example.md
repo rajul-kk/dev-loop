@@ -33,6 +33,8 @@ Gate ids and the folder format to copy (skill `gate`), if you run gated experime
 The registry is `agents` in `~/.devstack.json` (`devloop.py agents list`; `tools/README.md`, agents.py): each
 agent's roles (`reviewer`, `triage`, `writer`, `search`), best first, and its channel. Here: the main agent (the only
 committer) and anything the registry can't hold, such as a thread shared with another session.
+In an orchestrator such as T3 Code, prefer a delegation route to a shared thread for reviews, e.g.
+`"reviewer2": {"roles": ["reviewer", "writer"], "channel": "delegate_task, provider codex, model <name>: a new child per brief"}`.
 
 ## Tools (the verbs skills name, mapped to this harness)
 
@@ -42,7 +44,8 @@ committer) and anything the registry can't hold, such as a thread shared with an
 | pr-link |  |
 | pr-watch / pr-unwatch |  |
 | ci-logs / ci-rerun | e.g. `gh run view --log` / `gh run rerun` |
-| thread-read / thread-send / thread-wait |  |
+| thread-read / thread-send / thread-wait | e.g. T3 Code: `t3_thread_read` / `t3_thread_send` / `t3_thread_wait` |
+| delegate (a new child per brief) | e.g. T3 Code: `delegate_task` (completion wakes the sender); Claude Code alone: the Agent tool |
 | job-wait |  |
 | ponytail rules | e.g. the plugin, or a path to its `skills/ponytail/SKILL.md` |
 
