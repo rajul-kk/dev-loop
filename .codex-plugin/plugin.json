@@ -1,0 +1,15 @@
+{
+  "name": "devloop",
+  "description": "The dev loop: lints first, review round, untangle, learn, docs, receipts; gates, handoff and claims.",
+  "author": {
+    "name": "rajul-kk"
+  },
+  "repository": "https://github.com/rajul-kk/dev-loop",
+  "license": "MIT",
+  "skills": "./core/",
+  "interface": {
+    "displayName": "Dev loop",
+    "shortDescription": "The dev loop: lints first, review round, untangle, learn, docs, receipts; gates, handoff and claims.",
+    "category": "Developer Tools"
+  }
+}

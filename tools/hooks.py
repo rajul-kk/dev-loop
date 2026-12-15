@@ -6,6 +6,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import stackconfig
 from stackconfig import CFG
 
 HERE = Path(__file__).resolve().parent
@@ -338,14 +339,30 @@ def pre_compact(event, path=None):
             f"task graph with devloop.")
 
 
-HOOKS = {"session": session, "bash-guard": bash_guard, "memory-check": memory_check, "comment-check": comment_check,
+def rules(event, part="."):
+    """SessionStart context for a plugin install: the always-on rules (ALWAYS.md of the stack, or of the module at
+    `part`) that install.py would write into the instruction file."""
+    root = Path(CFG["skills_dir"])
+    f = root / part / "ALWAYS.md"
+    text = stackconfig.fill(f.read_text(encoding="utf-8"), CFG) if f.exists() else ""
+    if part != ".":
+        name = Path(part).name
+        if name not in CFG["modules"]:
+            text += f"\n\nThe {name} plugin is on, but its status and tools stay off until `modules` in ~/.devstack.json lists it."
+    elif not (root / "LOCAL.md").exists():
+        text += ("\n\nNo LOCAL.md beside core/: take this machine's values from LOCAL.example.md's defaults and "
+                 "~/.devstack.json (a plugin update replaces this folder, so a LOCAL.md kept here would be lost).")
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text.strip()}} if text else None
+
+
+HOOKS = {"rules": rules, "session": session, "bash-guard": bash_guard, "memory-check": memory_check, "comment-check": comment_check,
          "stop": stop, "pre-compact": pre_compact, "stuck": stuck}
 
 
-def main(name):
+def main(name, *args):
     try:
         raw = sys.stdin.read()
-        out = HOOKS[name](json.loads(raw) if raw.strip() else {})
+        out = HOOKS[name](json.loads(raw) if raw.strip() else {}, *args)
     except Exception as exc:  # noqa: BLE001  a broken hook must never block work
         print(f"hooks.py {name}: {type(exc).__name__}: {exc}", file=sys.stderr)
         return
@@ -354,4 +371,4 @@ def main(name):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])
