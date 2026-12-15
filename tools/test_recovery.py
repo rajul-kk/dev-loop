@@ -133,8 +133,45 @@ def test_resume_reservations_match_the_spec_for_every_three_step_script(tmp_path
         for sid, minute in script:
             want = (sum(minute - m < 1440 for _, m in done) < 2
                     and not any(s == sid and minute - m < 30 for s, m in done))
-            got = resumestate.reserve(sid, "g", START + timedelta(minutes=minute), 2, 30)
+            got = bool(resumestate.reserve(sid, "g", START + timedelta(minutes=minute), 2, 30))
             done += [(sid, minute)] * got
             if got != want:
                 breaks.append(script)
     assert len(scripts) == 448 and breaks == []
+
+
+def test_a_delayed_reservation_is_stamped_when_it_commits(tmp_path, monkeypatch):
+    store = {"doc": json.dumps({"parked": {}, "launches": []})}
+    monkeypatch.setattr(resumestate, "read", lambda: json.loads(store["doc"]))
+    monkeypatch.setattr(resumestate.taskgraph, "write_atomic", lambda path, text: store.__setitem__("doc", text))
+    monkeypatch.setattr(resumestate.taskgraph, "locked", lambda path: contextlib.nullcontext())
+    monkeypatch.setattr(resumestate, "path", lambda: tmp_path / "resume-state.json")
+    commit = START + timedelta(seconds=1801)     # the caller started at START, then stalled on the way in (P2 d1-784)
+    monkeypatch.setattr(resumestate, "datetime", type("Clock", (), {"now": staticmethod(lambda: commit)}))
+    assert resumestate.reserve("b", "g", None, 2, 30)
+    assert json.loads(store["doc"])["launches"] == [[commit.isoformat(), "b"]]
+    assert not resumestate.reserve("b", "g", None, 2, 30)
+    resumestate.cancel("b", "1999-01-01T00:00:00")                     # another call's stamp: left alone
+    assert len(json.loads(store["doc"])["launches"]) == 1
+    resumestate.cancel("b", commit.isoformat())
+    assert json.loads(store["doc"])["launches"] == []
+    landed = commit + timedelta(seconds=1801)
+    ticks = iter([commit, landed])                                 # suspended between the stamp and the write
+    monkeypatch.setattr(resumestate, "datetime", type("Clock", (), {"now": staticmethod(lambda: next(ticks))}))
+    assert resumestate.reserve("b", "g", None, 2, 30) == landed.isoformat()
+    assert json.loads(store["doc"])["launches"] == [[landed.isoformat(), "b"]]
+    monkeypatch.setattr(resumestate, "datetime", type("Clock", (), {"now": staticmethod(lambda: landed)}))
+    assert not resumestate.reserve("b", "g", None, 2, 30)          # its 30 minutes count from when it landed
+    store["doc"] = json.dumps({"parked": {}, "launches": []})
+    ticks, writes = iter([commit, landed]), []
+
+    def second_write_fails(path, text):
+        writes.append(text)
+        if len(writes) == 2:
+            raise OSError("disk full")
+        store["doc"] = text
+    monkeypatch.setattr(resumestate, "datetime", type("Clock", (), {"now": staticmethod(lambda: next(ticks))}))
+    monkeypatch.setattr(resumestate.taskgraph, "write_atomic", second_write_fails)
+    with pytest.raises(OSError):
+        resumestate.reserve("b", "g", None, 2, 30)
+    assert json.loads(store["doc"])["launches"] == []             # a failed reservation leaves nothing behind

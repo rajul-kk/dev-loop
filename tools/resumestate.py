@@ -1,6 +1,6 @@
 """Durable stop/wake ordering and launch reservations, independent of event-log retention."""
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import eventlog
@@ -59,19 +59,31 @@ def recent(doc, now, minutes=1440):
 
 
 def reserve(sid, graph, now, cap, idle):
-    """Reserve before spawning so concurrent schedulers cannot both spend the final launch."""
+    """Reserve before spawning so concurrent schedulers cannot both spend the final launch; the stamp, or None."""
     path().parent.mkdir(parents=True, exist_ok=True)
     with taskgraph.locked(path()):
+        clock, now = now is None, now or datetime.now()
         doc = read()
         if parked(doc, sid, graph) or len(recent(doc, now)) >= cap or any(s == sid for _, s in recent(doc, now, idle)):
-            return False
-        doc["launches"] = recent(doc, now, max(1440, idle)) + [[now.isoformat(), sid]]
+            return None
+        kept = recent(doc, now, max(1440, idle))
+        doc["launches"] = kept + [[now.isoformat(), sid]]
         taskgraph.write_atomic(path(), json.dumps(doc))
-        return True
+        # a process suspended before the write lands late: stamp no earlier than the write (still under the lock)
+        if clock and (later := datetime.now()) > now:
+            now, doc["launches"][-1][0] = later, later.isoformat()
+            try:
+                taskgraph.write_atomic(path(), json.dumps(doc))
+            except OSError:
+                taskgraph.write_atomic(path(), json.dumps(dict(doc, launches=kept)))
+                raise
+        return now.isoformat()
 
 
-def cancel(sid, now):
+def cancel(sid, stamp):
+    """Drop the reservation reserve() returned (its spawn failed); gone already if pruned."""
     with taskgraph.locked(path()):
         doc = read()
-        doc["launches"].remove([now.isoformat(), sid])
+        if [stamp, sid] in doc["launches"]:
+            doc["launches"].remove([stamp, sid])
         taskgraph.write_atomic(path(), json.dumps(doc))

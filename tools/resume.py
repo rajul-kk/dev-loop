@@ -152,11 +152,11 @@ def launched_today(now):
 
 def run(paths, now=None):
     """Launches resume_cmd for the first due session not just launched, within the daily cap; returns its sid8."""
-    now = now or datetime.now()
-    if launched_today(now) >= CFG["resume_max_per_day"]:
+    at = now or datetime.now()
+    if launched_today(at) >= CFG["resume_max_per_day"]:
         print(f"resume budget spent: {CFG['resume_max_per_day']} launches in 24 h (resume_max_per_day)", file=sys.stderr)
         return None
-    pending = sorted(((d, p) for p in paths for d in due(p, now)), key=lambda x: (not x[0][3].startswith("holds"), x[0][2]))
+    pending = sorted(((d, p) for p in paths for d in due(p, at)), key=lambda x: (not x[0][3].startswith("holds"), x[0][2]))
     for (sid8, tr, idle, why), path in pending:
         if pause := hooks.session_pause(path, sid8):
             print(f"{sid8} not launched: paused by the owner ({flags.describe(pause)})", file=sys.stderr)
@@ -167,13 +167,14 @@ def run(paths, now=None):
         fill = dict(session=session, prompt=prompt, cwd=cwd, account=account)
         cmd = [a.format(**fill) for a in CFG["resume_cmd"]]
         env = dict(os.environ, **{k: v.format(**fill) for k, v in CFG["resume_env"].items()})
-        if not resumestate.reserve(sid8, Path(path).resolve().as_posix(), now, CFG["resume_max_per_day"], CFG["resume_idle_min"]):
+        stamp = resumestate.reserve(sid8, Path(path).resolve().as_posix(), now, CFG["resume_max_per_day"], CFG["resume_idle_min"])
+        if not stamp:
             continue
         try:
             with open(eventlog.LOG.with_name(f"resume-{sid8}.log"), "a", encoding="utf-8") as log:
                 launch.spawn(cmd, cwd=cwd, out=log, env=env)
         except OSError:
-            resumestate.cancel(sid8, now)
+            resumestate.cancel(sid8, stamp)
             raise
         eventlog.emit("resume", "launched", session=sid8, idle_min=idle, why=why, reserved=True)
         return sid8
