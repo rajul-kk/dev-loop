@@ -52,6 +52,8 @@ Status is `todo`, `running`, `done` or `dropped`; `deps`, `serves` and `uses` ar
 - **Acceptance evidence:** a task with `acceptance` (set `{}` before claiming) is protected. Claim prints its
   attempt id; `renew TASK AGENT HOURS ID`, `release`, `drop` and `done TASK AGENT ID` need that id. `renew`, `drop`
   and `done` also need a live lease (after expiry, claim again for a new attempt); `release` works after expiry.
+  A `done` or `drop` that finds the lease expired just before its write is refused, and one whose write lands after
+  expiry (its process suspended at the write) is undone and refused.
   While your own lease is live, `claim` is refused: renew instead.
   A trusted reviewer then sets `{"manifest": PATH, "pin": SHA256}` (numerical claim) or `{"report": PATH, "pin":
   SHA256}` for a build report from `quality.py REPO REF PROFILE OUTPUT --task TASK --attempt ID`. A frozen report
@@ -93,7 +95,10 @@ until the ticket gets a slot and prints the slot id, which is released with `slo
 waiter's poll (every 30 s) runs the same decision under one lock, so no separate process is needed: tickets are
 taken in request order; one refused for RAM holds back every later ticket until RAM frees, and one refused only
 because its class is full lets later tickets of other classes pass (later tickets of its own class still wait
-behind it). A ticket whose pid has exited is dropped; one that times out is withdrawn;
+behind it). A ticket whose pid has exited is dropped; one that times out is withdrawn. Each pass first clears dead
+holders' records, then adopts any live holder named after a ticket with no slot recorded (a queue grant uses the
+ticket id as its slot id, so one whose granting process died between the two writes is found again), restoring a
+missing heavy owner record. Holder and owner records are written atomically;
 a job that could never fit (more than RAM minus 4 GB, or an unknown class) is refused at `request`. Each grant
 logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. `slots.py acquire` with a
 pid joins the queue: its first call files a ticket for that job and pid, and each call runs a pass and returns the
@@ -245,7 +250,9 @@ nearest `tasks.json` above the last `cwd` of each transcript written in the last
 `tasks.json` to look at that graph only.
 
 `resume-state.json` beside the event log keeps ordered park/wake state and launch reservations under one lock.
-On first use it imports events still available in the current and previous logs. A failed spawn releases its reservation;
+On first use it imports events still available in the current and previous logs. A reservation is stamped under the
+lock and raised to the clock after its write, so a scheduler suspended in between counts from when it landed. A failed
+spawn releases exactly its own reservation;
 a crash between reservation and launch conservatively consumes capacity until expiry.
 
 For another harness, `session_adapter` can name an absolute path to an owner-supplied Python file. Its `transcripts(prefix)`
