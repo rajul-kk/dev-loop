@@ -32,6 +32,7 @@ the behaviour.
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
 | `hooks.py`, `gitguard.py` | harness hooks and git hooks that enforce the hard rules |
 | `install.py` | link skills and add hooks, with rollback |
+| `pack.py`, `hook.sh` | the plugin manifests, written from the skill tree; the plugin hooks' Python launcher |
 | `stackconfig.py` | per-machine settings over portable defaults |
 | `stalelock.py`, `container_done.py` | helpers |
 
@@ -326,6 +327,7 @@ folder, a dangling link, a skill devloop names that doesn't exist or one devloop
 | Hook | Does |
 |---|---|
 | `hooks.py session` | puts `loop.py status` into the session context |
+| `hooks.py rules [part]` | plugin installs only: puts the always-on rules (`ALWAYS.md`, or `<part>/ALWAYS.md` for an add-on) into the session context, filled in with the configured `tools_dir` and `skills_dir` (`~/.devstack.json` first, else this copy's); notes an add-on that `modules` does not yet name, and a missing `LOCAL.md` |
 | `hooks.py bash-guard` | denies a python/sed/perl/node/cat/tee heredoc whose body holds a backslash sequence that arrives changed (the Bash tool halves every `\\`, even under a quoted delimiter; an unquoted one also lets bash rewrite `\$`, `` \` `` and a line-ending backslash; a lone `\n` or `C:\Users` arrives intact), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
 | `hooks.py memory-check` | runs memlint after a write under a memory folder |
 | `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145) |
@@ -340,12 +342,22 @@ pre-commit decision for this shell and repo.
 ## install.py
 
 Links every `core/*` skill and each configured module into each harness skills folder (a junction on Windows), and
-adds the seven hooks to each account's `settings.json`, run by the interpreter that ran the installer. A module left
+adds the seven hooks to each account's `settings.json`, run by the interpreter that ran the installer (an account
+with the `devloop@dev-loop` plugin enabled gets none, and loses any it had, since the plugin brings them). A module left
 out of `--modules` (`all`, `none` or a list) has its links removed. A folder in the way, or a file it rewrites, is
 backed up first. With no config file, `--apply` writes `~/.devstack.json` with the defaults (and `--modules`), copies
 `LOCAL.example.md` to `LOCAL.md` if missing. The starter lints in `lints/` are copied into `memory_dir` when it has
 no `INDEX.md` yet. Each run is recorded in `~/.devstack/install-<time>.json` for `--rollback`, which leaves any
 file changed since the install as it is; running it twice changes nothing.
+
+## pack.py and hook.sh
+
+`pack.py` writes the Claude Code marketplace (`.claude-plugin/marketplace.json`: a `devloop` plugin with `core/` and
+every hook in `install.py`'s list, plus one plugin per module and extension, all sharing the repo root) and the
+Codex plugin files (`.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, core only). `--check` exits 1
+while any is stale; the suite runs it. The plugin hooks call `sh hook.sh <hook>`, which runs `hooks.py` with the first
+of `python3`, `python`, `py` that starts. In a plugin hook (`CLAUDE_PLUGIN_ROOT` set) `skillcheck` expects no skill
+links, and `stackconfig` takes `skills_dir` from where the tools sit when that folder holds `core/`.
 
 ## stackconfig.py and stalelock.py
 

@@ -30,6 +30,26 @@ changes until `--apply`; `--rollback` undoes it, keeping any file you have edite
 - **Then** fill in the `LOCAL.md` the installer created from `LOCAL.example.md`, and tell your agent "use devloop" at
   the start of a goal. The full steps, with a check for each, are under [Install](#install).
 
+### Or install it as Claude Code plugins
+
+    claude plugin marketplace add rajul-kk/dev-loop
+    claude plugin install devloop@dev-loop        # core: the skills, the hooks, the always-on rules
+    claude plugin install jobs@dev-loop           # each add-on is its own plugin: jobs, commit-queue, orchestration-ext
+
+- **What a plugin carries:** the skills and the harness hooks. Its session hook puts the always-on rules
+  (`ALWAYS.md`, and each add-on's own) into the agent's context, and the hooks run the first Python that starts
+  (`python3`, `python`, `py`). It does not write git hooks, `~/.devstack.json`, `LOCAL.md` or the starter lints: for
+  those, run `install.py --apply` from a clone as well. With the plugin enabled in an account, `install.py` leaves that
+  account's harness hooks out (and removes ones it wrote before), so no hook runs twice.
+- **Add-ons:** an add-on plugin's skills load at once, but its status and tools stay off until `modules` in
+  `~/.devstack.json` names it; the session hook says so until then.
+- **Install from GitHub or a clean clone:** a marketplace added from a working folder copies its untracked files
+  (your `LOCAL.md`, project records) into the plugin cache too.
+- **Codex:** `.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json` carry the core skills (Codex 0.166
+  lists all eight). They carry no hooks or add-ons yet: for those in Codex, link the skills with `install.py`.
+- The manifests are generated from the skill tree and `install.py`'s hook list: after adding a skill, module or hook,
+  run `python tools/pack.py` (the suite fails while they are stale).
+
 ### Or let your agent install it
 
 Paste this to your coding agent (Claude Code, Codex or any agent that runs shell commands):
@@ -165,6 +185,7 @@ names a missing module, drop only its mechanism and keep the step (a gate is sti
 | `extensions/` | add-ons with their own tools and tests, on per project: `orchestration-ext` |
 | `tools/` | stdlib Python tools and their tests; what each does is in `tools/README.md` |
 | `studies/` | registrations of the studies that test the loop's own claims, committed before each scored run |
+| `.claude-plugin/`, `.codex-plugin/`, `.agents/` | plugin manifests, written by `tools/pack.py` |
 | `lints/` | 89 starter lints (architecture and code), copied into `memory_dir` on install when it has no `INDEX.md` yet; your learning step widens and adds to them there |
 | `ALWAYS.md` | the always-on rules, written by the installer as a marked block into each harness's global instruction file |
 | `LOCAL.example.md` | the template for `LOCAL.md` (gitignored): paths, repos, agents, machine, owner rules, and the harness tool for each verb the skills name. The skills never hold these values |

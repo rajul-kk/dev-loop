@@ -2,6 +2,7 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -496,6 +497,49 @@ def test_install_hooks_use_its_own_python_and_dropping_a_module_unlinks_it(tmp_p
     install.apply([step], tmp_path / "bk")
     assert not os.path.lexists(acct / "skills" / "jobs") and (root / "modules" / "jobs" / "SKILL.md").exists()
     assert (acct / "skills" / "my-jobs" / "SKILL.md").exists()
+
+
+def test_plugin_manifests_match_the_tree_and_carry_every_install_hook():
+    import install
+    import pack
+    assert pack.main(["--check"]) == 0
+    core = next(p for p in pack.manifests()[".claude-plugin/marketplace.json"]["plugins"] if p["name"] == "devloop")
+    commands = [h["command"] for es in core["hooks"].values() for e in es for h in e["hooks"]]
+    assert all(any(c.endswith(f"hook.sh\" {name}") for c in commands) for _, _, name, _ in install.HOOKS)
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="the plugin hooks need sh (Git Bash on Windows)")
+def test_plugin_rules_hook_runs_from_a_bare_tree_through_the_launcher(tmp_path):
+    root = tmp_path / "stack"
+    (root / "core").mkdir(parents=True)
+    (root / "modules" / "jobs").mkdir(parents=True)
+    for f in ("hook.sh", "hooks.py", "stackconfig.py", "gitguard.py", "stalelock.py"):
+        (root / "tools").mkdir(exist_ok=True)
+        (root / "tools" / f).write_bytes((Path(__file__).parent / f).read_bytes())
+    (root / "ALWAYS.md").write_text("run {tools_dir}/loop.py from {skills_dir}", encoding="utf-8")
+    (root / "modules" / "jobs" / "ALWAYS.md").write_text("take a slot", encoding="utf-8")
+    env = {**os.environ, "DEVSTACK_CONFIG": str(tmp_path / "none.json"), "CLAUDE_PLUGIN_ROOT": str(root)}
+
+    def rules(*part):
+        out = subprocess.run(["sh", str(root / "tools" / "hook.sh"), "rules", *part], input="{}", env=env,
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    core = rules()
+    assert core.startswith(f"run {(root / 'tools').as_posix()}/loop.py from {root.as_posix()}") and "No LOCAL.md" in core
+    assert rules("modules/jobs").startswith("take a slot") and "stay off until `modules`" in rules("modules/jobs")
+    (root / "extensions" / "orchestration-ext").mkdir(parents=True)
+    assert rules("extensions/orchestration-ext").startswith("The orchestration-ext plugin is on")
+
+
+def test_skillcheck_in_a_plugin_hook_wants_no_skill_links(tmp_path, monkeypatch):
+    import skillcheck
+    (tmp_path / "core" / "devloop").mkdir(parents=True)
+    (tmp_path / "core" / "devloop" / "SKILL.md").write_text("---\nname: devloop\ndescription: d\n---\n", encoding="utf-8")
+    (tmp_path / "LOCAL.md").write_text("x", encoding="utf-8")
+    monkeypatch.setitem(skillcheck.CFG, "harness_skill_dirs", [str(tmp_path)])
+    assert skillcheck.check(tmp_path, modules=[]) == [f"{tmp_path}: no link to devloop"]
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(tmp_path))
+    assert skillcheck.check(tmp_path, modules=[]) == []
 
 
 def test_install_modules_none_drops_every_module_from_the_cli(tmp_path, monkeypatch, capsys):
@@ -1470,6 +1514,11 @@ def test_release_hook_paths_are_stable_and_repeatable(tmp_path):
     for entries in settings["hooks"].values():
         assert all(f'"{tools.as_posix()}/hooks.py"' in e["hooks"][0]["command"] for e in entries)
     assert f'"{tools.as_posix()}/gitguard.py"' in install.git_hook_text(tools, "pre-commit")
+    other = {"type": "command", "command": "mine.sh"}
+    settings["hooks"]["PreToolUse"][0]["hooks"].append(other)
+    with_plugin, changed = install.hooks_wanted({**settings, "enabledPlugins": {install.PLUGIN: True}}, tools)
+    assert changed and with_plugin["hooks"] == {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [other]}]}
+    assert install.hooks_wanted({"enabledPlugins": {install.PLUGIN: True}}, tools)[1] is False
 
 
 def test_orchestration_extension_is_off_unless_installed_and_the_project_opts_in(graph, monkeypatch, capsys):
