@@ -220,6 +220,7 @@ def finish(path, tid, status, agent=None, at=None, attempt=None):
         if tid not in tasks:
             raise SystemExit(f"no task {tid}")
         task = tasks[tid]
+        before = json.dumps(tasks) if "acceptance" in task else None
         st = claim_state(task, at)
         if st and st[0] == "live" and agent != st[1]:
             raise SystemExit(f"{tid} is claimed by {st[1]} until {st[2]}; only they (or the owner, by editing) end it")
@@ -235,7 +236,14 @@ def finish(path, tid, status, agent=None, at=None, attempt=None):
         task.pop("claim", None)
         if agent:
             tasks[tid]["ended_by"] = agent      # the stop hook knows which session worked this graph
+        late = before and at is None and status != "todo"
+        if late and now() >= datetime.fromisoformat(st[2]):
+            raise SystemExit(f"{tid}: lease expired; claim again before completion")
         save(path, tasks)
+        # read the clock again after the write: a process suspended before it may land past the lease
+        if late and now() >= datetime.fromisoformat(st[2]):
+            save(path, json.loads(before))
+            raise SystemExit(f"{tid}: lease expired before the completion was written; claim again")
     # `eventlog.py wait task:<id>` and resume.py's wake-up follow these
     eventlog.emit("taskgraph", {"todo": "released"}.get(status, status), task=tid, agent=agent,
                   tasks=Path(path).resolve().as_posix())

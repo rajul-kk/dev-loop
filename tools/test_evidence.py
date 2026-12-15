@@ -216,3 +216,32 @@ def test_lock_waits_out_a_windows_delete_pending_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(tg, 'os', SimpleNamespace(**dict(vars(os), name='nt')))
     with tg.locked(tmp_path / 'ledger'):
         assert len(calls) == 2
+
+
+def test_a_protected_done_suspended_past_its_lease_is_undone(tmp_path, monkeypatch):
+    monkeypatch.setattr(tg.eventlog, 'emit', lambda *_a, **_k: None)
+    monkeypatch.setattr(c, 'validate', lambda *_a: 'valid')
+    graph = tmp_path / 'tasks.json'
+    tg.save(graph, {'demo': {'status': 'todo', 'acceptance': {'manifest': 'm.json', 'pin': 'p'}}})
+    start = tg.now().replace(microsecond=0)
+    attempt = tg.claim(graph, 'demo', 'a', hours=1, at=start)['attempt']
+    for lands, undone in ((3600, True), (3599, False)):     # checked live, then the write lands at or before expiry
+        clock = iter([start, start, start, start + timedelta(seconds=lands)])   # live up to the write itself
+        monkeypatch.setattr(tg, 'now', lambda: next(clock))
+        if undone:
+            with pytest.raises(SystemExit, match='lease expired before'):
+                tg.finish(graph, 'demo', 'done', 'a', attempt=attempt)
+            assert tg.load(graph)['demo']['status'] == 'running' and tg.load(graph)['demo']['claim']['attempt'] == attempt
+        else:
+            tg.finish(graph, 'demo', 'done', 'a', attempt=attempt)
+            assert tg.load(graph)['demo']['status'] == 'done'
+    tg.save(graph, {'demo': {'status': 'todo', 'acceptance': {'manifest': 'm.json', 'pin': 'p'}}})
+    attempt = tg.claim(graph, 'demo', 'a', hours=1, at=start)['attempt']
+    clock = iter([start, start, start + timedelta(seconds=3600)])   # expired before the write: never published
+    monkeypatch.setattr(tg, 'now', lambda: next(clock))
+    saves = []
+    monkeypatch.setattr(tg, 'save', lambda *a: saves.append(a))
+    with pytest.raises(SystemExit, match='lease expired; claim again'):
+        tg.finish(graph, 'demo', 'done', 'a', attempt=attempt)
+    assert saves == []
+
