@@ -53,6 +53,8 @@ def load(path=None):
     here = Path(__file__).resolve().parent
     if here.parent.name == "versions" and (here / "tested.json").is_file():
         cfg["tools_dir"] = str(here.parent.parent / "bin")
+    elif (here.parent / "core").is_dir():    # a clone or plugin copy of the stack, wherever it sits
+        cfg["skills_dir"] = str(here.parent)
     if path.exists():
         mine = json.loads(path.read_text(encoding="utf-8"))
         unknown = sorted(set(mine) - set(DEFAULTS))
@@ -63,6 +65,13 @@ def load(path=None):
 
 
 CFG = load()
+
+
+def fill(text, cfg):
+    """`text` with its {tools_dir} and {skills_dir} placeholders set from `cfg`."""
+    for key in ("tools_dir", "skills_dir"):
+        text = text.replace("{" + key + "}", Path(cfg[key]).as_posix())
+    return text
 
 
 def ext_tools():

@@ -42,7 +42,9 @@ def is_link(p):
 
 def check(root=None, harnesses=None, modules=None):
     root = Path(root or CFG["skills_dir"])
-    harnesses = [Path(h) for h in (CFG["harness_skill_dirs"] if harnesses is None else harnesses)]
+    if harnesses is None:    # a plugin's hook: the harness loads the skills from the plugin, not from links
+        harnesses = [] if os.environ.get("CLAUDE_PLUGIN_ROOT") else CFG["harness_skill_dirs"]
+    harnesses = [Path(h) for h in harnesses]
     modules = CFG["modules"] if modules is None else modules
     out, on_disk = [], available(root)
     out += [f"module {m!r} in the config does not exist under {root / 'modules'} or {root / 'extensions'}"

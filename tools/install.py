@@ -22,6 +22,7 @@ import stackconfig
 HERE = Path(__file__).resolve().parent
 PY = Path(sys.executable).as_posix()     # hooks run with the Python that ran the installer, not whatever `python` is
 STATE = Path.home() / ".devstack"
+PLUGIN = "devloop@dev-loop"
 HOOKS = [   # (event, matcher or None, hooks.py name, timeout s)
     ("SessionStart", None, "session", 20),
     ("PreToolUse", "Bash|PowerShell", "bash-guard", 10),
@@ -82,9 +83,11 @@ def skill_plan(cfg, modules):
 
 
 def hooks_wanted(settings, tools=HERE):
-    """settings.json content with the stack's hooks present; returns (new dict, changed?)."""
+    """settings.json content with the stack's hooks present, or absent when the devloop plugin is enabled there (it
+    brings its own); returns (new dict, changed?)."""
     new = json.loads(json.dumps(settings))
     hooks = new.setdefault("hooks", {})
+    plugin = new.get("enabledPlugins", {}).get(PLUGIN)
     for event, matcher, name, timeout in HOOKS:
         cmd = " ".join(f'"{a}"' if " " in a else a for a in (PY, (Path(tools) / "hooks.py").as_posix(), name))
         entries = hooks.setdefault(event, [])
@@ -92,10 +95,18 @@ def hooks_wanted(settings, tools=HERE):
         entry = {"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]}
         if matcher:
             entry = {"matcher": matcher, **entry}
-        if mine:
+        if plugin:
+            for e in mine:
+                e["hooks"] = [h for h in e["hooks"] if f"hooks.py {name}" not in h.get("command", "").replace('"', '')]
+            entries[:] = [e for e in entries if e.get("hooks")]
+        elif mine:
             entries[entries.index(mine[0])] = entry
         else:
             entries.append(entry)
+        if not entries:
+            del hooks[event]
+    if not hooks and "hooks" not in settings:
+        del new["hooks"]
     return new, new != settings
 
 
@@ -161,9 +172,8 @@ def instructions_plan(cfg, root, modules=()):
         return []
     on_disk = skillcheck.available(root)
     parts = [src] + [p for m in modules if m in on_disk and (p := on_disk[m] / "ALWAYS.md").exists()]
-    body = "\n".join(p.read_text(encoding="utf-8").strip() for p in parts)
-    for key in ("tools_dir", "skills_dir"):
-        body = body.replace("{" + key + "}", Path(cfg.get(key, root)).as_posix())
+    body = stackconfig.fill("\n".join(p.read_text(encoding="utf-8").strip() for p in parts),
+                            {"tools_dir": root, "skills_dir": root} | cfg)
     block = f"{BEGIN}\n{body}\n{END}\n"
     steps = []
     for f in map(Path, cfg.get("instruction_files", [])):
