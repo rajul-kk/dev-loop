@@ -1,0 +1,169 @@
+{
+  "name": "dev-loop",
+  "description": "A dev loop for agent-driven repos, with opt-in modules for commit queues, jobs and multi-agent orchestration.",
+  "owner": {
+    "name": "rajul-kk"
+  },
+  "plugins": [
+    {
+      "name": "devloop",
+      "source": "./",
+      "description": "The dev loop: lints first, review round, untangle, learn, docs, receipts; gates, handoff and claims.",
+      "skills": [
+        "./core/"
+      ],
+      "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" rules",
+                "timeout": 10
+              }
+            ]
+          },
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" session",
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "PreToolUse": [
+          {
+            "matcher": "Bash|PowerShell",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" bash-guard",
+                "timeout": 10
+              }
+            ]
+          }
+        ],
+        "PostToolUse": [
+          {
+            "matcher": "Edit|Write",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" memory-check",
+                "timeout": 15
+              }
+            ]
+          },
+          {
+            "matcher": "Edit|Write|MultiEdit",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" comment-check",
+                "timeout": 10
+              }
+            ]
+          }
+        ],
+        "Stop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" stop",
+                "timeout": 15
+              }
+            ]
+          }
+        ],
+        "PreCompact": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" pre-compact",
+                "timeout": 15
+              }
+            ]
+          }
+        ],
+        "PostToolUseFailure": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" stuck",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "commit-queue",
+      "source": "./",
+      "description": "Paced commits through a queue - queue.py snapshots, the file limit, message style, the attribution grep, untracked notes, the commit timer and push scheduler (pacing, quiet hours, restarts, a push pause). Use for every commit, untrack, push question or scheduler restart in a queued repo.",
+      "skills": [
+        "./modules/commit-queue"
+      ],
+      "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" rules modules/commit-queue",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "jobs",
+      "source": "./",
+      "description": "Running medium and heavy jobs on a shared machine and on quota-limited remote compute - job classes, RAM slots and the heavy lock, detached launches that outlive the agent's shells, peak-RAM measurement, event log and context lines, remote quota, dispatch and polling. Use before any container or VM job, full test suite, long run, scheduler watch or remote notebook push.",
+      "skills": [
+        "./modules/jobs"
+      ],
+      "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" rules modules/jobs",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "orchestration-ext",
+      "source": "./",
+      "description": "The opt-in extension to the orchestration layer - owner away mode with delegated powers, the owner inbox and notifications (quiet hours, dedupe), usage ledger and budgets, the ps view across projects, staged tool releases and the system control-flow analysis. Use only in a project listed under \"orchestration\" in ~/.devstack.json, when the owner is away, reading or wiring the inbox, checking budgets, viewing ps, or staging a tools release.",
+      "skills": [
+        "./extensions/orchestration-ext"
+      ],
+      "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "sh \"${CLAUDE_PLUGIN_ROOT}/tools/hook.sh\" rules extensions/orchestration-ext",
+                "timeout": 10
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
