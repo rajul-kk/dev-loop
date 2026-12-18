@@ -1,15 +1,44 @@
-# dev-loop: one agent, one long and complex project
+# dev-loop - a skill for long-running agent work
 
-`devloop` is a skill, and the loop it runs, for a single coding agent that carries one complex project for weeks
-or months: across many sessions, many context compactions and many half-finished jobs, without losing the thread,
-redoing work, letting the docs drift from the code, or claiming results the data does not show.
+**Give your coding agent a project it can carry across sessions.** The `devloop` skill turns a goal into
+a queue of tasks, guides the agent through implementation, review and testing, and tells it what to save
+so the next session can pick up where it left off. You can use one thread for weeks or let several share the work.
 
-It is my own working setup rather than a general framework. The steps, lints and limits come from things that went
-wrong in my research and code repos (a test that passed on nothing, a job that filled the disk, a write-up number
-nobody could trace). It works with any agent that can run git and read a Markdown file. My paths, repos and rules
-stay in two untracked files (`LOCAL.md`, `~/.devstack.json`), so you can fork the repo and swap in yours.
+For example, one thread starts a long test run and records the job ID. A second thread sees the first task
+is claimed and picks up an independent fix. Tomorrow, a fresh session reads the handoff, checks how the run
+ended and continues from the result. The threads share project files, so they can coordinate without sharing
+their entire chat histories.
 
-The core assumes one agent; everything for more than one is an [add-on](#add-ons).
+## How much setup does it take?
+
+**Start with the core skill for one agent.** The [plugin](#or-install-it-as-claude-code-plugins) is the shortest
+way to try the workflow. For shared tools and automation, follow the [quick start](#quick-start) once per machine.
+The Claude Code plugin includes skills and hooks. The Codex plugin includes core skills only.
+Neither plugin configures your projects or starts a background service.
+
+| Goal | What to set up |
+|---|---|
+| Resume after a break or a context reset | Have the agent maintain [project records](#project-state-one-source-per-fact), especially `handoff.md`. The Claude Code pre-compaction hook also saves a snapshot. |
+| Share a task queue across threads | Use the core tools. Point participating sessions at the **same** `tasks.json` and have each claim a ready task under its own session ID. Separate clones with their own files have separate queues. |
+| Keep parallel jobs within available RAM | Enable `jobs` and launch through its shared slots. Jobs can wait for capacity. Programs started outside the launcher can still consume RAM. |
+| See decisions and alerts in one inbox | Enable `orchestration-ext` and list the participating project folders. The [owner inbox](#owner-inbox-and-tool-updates-orchestration-extension) collects questions and alerts. Sending notifications needs separate setup. |
+| Restart idle sessions automatically | Configure `resume_cmd` and schedule [the resume service](#install). A task claim alone starts no new thread. |
+
+### Using it from chat or a terminal
+
+**In your agent's UI**, use the [setup prompt](#or-let-your-agent-install-it) if the agent can run shell commands.
+Once configured, try this in a project with a shared task list:
+
+> Use devloop. Read the handoff, check running jobs and claim the next ready task. Leave other sessions' claims
+> alone. Before stopping, record what changed, what still needs my input and what to do next.
+
+**In a terminal**, run these from the dev-loop clone. Replace the example path with your project's task file.
+
+    python tools/devloop.py status --tasks /path/to/project/tasks.json
+    python tools/taskgraph.py /path/to/project/tasks.json plan
+
+Use your existing agent chat for day-to-day work. There is no standalone dashboard. The terminal lets you
+inspect project records even when the agent is idle.
 
 ## Quick start
 
@@ -19,7 +48,7 @@ changes until `--apply`; `--rollback` undoes it, keeping any file you have edite
     git clone https://github.com/rajul-kk/dev-loop.git ~/.claude-shared-skills
     cd ~/.claude-shared-skills
     python tools/install.py                      # preview: the links, hooks, config and LOCAL.md it would write
-    python tools/install.py --apply              # core only; prints a rollback record
+    python tools/install.py --apply              # core on a fresh install, keeps existing module choices
     python tools/skillcheck.py                   # "skills ok" once untangle-codebase is in (below)
 
 - **One third-party skill** is not bundled: copy `untangle-codebase` from
@@ -46,7 +75,7 @@ changes until `--apply`; `--rollback` undoes it, keeping any file you have edite
 - **Install from GitHub or a clean clone:** a marketplace added from a working folder copies its untracked files
   (your `LOCAL.md`, project records) into the plugin cache too.
 - **Codex:** `.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json` carry the core skills (Codex 0.166
-  lists all eight). They carry no hooks or add-ons yet: for those in Codex, link the skills with `install.py`.
+  lists all eight). Use `install.py` to link add-on skills. Linking skills does not install Claude Code hooks in Codex.
 - The manifests are generated from the skill tree and `install.py`'s hook list: after adding a skill, module or hook,
   run `python tools/pack.py` (the suite fails while they are stale).
 
@@ -63,7 +92,7 @@ Paste this to your coding agent (Claude Code, Codex or any agent that runs shell
 
 ### What to turn on
 
-The core is always on. Each add-on is off until named in `--modules` and applied with `--apply`:
+Core includes task ordering and claims. The optional `commit-queue` controls Git commits and pushes.
 
 | Layer | What it adds | Turn on | Turn off |
 |---|---|---|---|
