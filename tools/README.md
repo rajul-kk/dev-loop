@@ -102,7 +102,7 @@ behind it). A ticket whose pid has exited is dropped; one that times out is with
 holders' records, then adopts any live holder named after a ticket with no slot recorded (a queue grant uses the
 ticket id as its slot id, so one whose granting process died between the two writes is found again), restoring a
 missing heavy owner record. Holder and owner records are written atomically;
-a job that could never fit (more than RAM minus 4 GB, or an unknown class) is refused at `request`. Each grant
+a job that could never fit (more than RAM minus `os_reserve_gb`, default 4 GB, or an unknown class) is refused at `request`. Each grant
 logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. `slots.py acquire` with a
 pid joins the queue: its first call files a ticket for that job and pid, and each call runs a pass and returns the
 slot once the ticket is granted (otherwise `queued: <position> of <n>`), so a caller polling it, like
