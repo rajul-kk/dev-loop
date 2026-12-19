@@ -34,6 +34,8 @@ the behaviour.
 | `install.py` | link skills and add hooks, with rollback |
 | `pack.py`, `hook.sh` | the plugin manifests, written from the skill tree; the plugin hooks' Python launcher |
 | `stackconfig.py` | per-machine settings over portable defaults |
+| `onboard.py` | environment detection, autonomy presets, enrollment, resource/budget planning, terminal wizard and rollback |
+| `dashboard.py` | local read-only web dashboard (`127.0.0.1`) over status, inbox, tasks, running items and context |
 | `stalelock.py`, `container_done.py` | helpers |
 
 The tools marked (extension) are in `extensions/orchestration-ext/tools/`, documented in its [README](../extensions/orchestration-ext/tools/README.md); they work only where that extension is on.
@@ -83,8 +85,9 @@ peak plus a margin (`SLOTS_MARGIN_GB`, default 2; slots taken in the last 5 minu
 their jobs may not have allocated yet), and, for medium, no heavy job runs while free RAM is under
 `SLOTS_MEDIUM_MIN_FREE_GB` (default 4). The folder is `SLOTS_DIR` or the config's `slots_dir`. Holders are files in
 `slots/<id>.json`; admission drops a holder whose PID exited, or a PID-less holder after twice its estimate.
-A live or inaccessible PID stays reserved even when overdue. Status views mark stale and overdue holders without deleting them. A heavy slot also
-creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
+A live or inaccessible PID stays reserved even when overdue. Status views mark stale and overdue holders without deleting them. A heavy slot also creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
+Optional config `resources` (`{os_reserve_gb, margin_gb, medium_min_free_gb, limits: {light, medium, heavy}}`) overrides defaults;
+`SLOTS_*` environment variables take precedence over `resources`, and `slots.py status` notes active env overrides.
 
 ## dispatch.py
 
@@ -365,6 +368,22 @@ Codex plugin files (`.codex-plugin/plugin.json`, `.agents/plugins/marketplace.js
 while any is stale; the suite runs it. The plugin hooks call `sh hook.sh <hook>`, which runs `hooks.py` with the first
 of `python3`, `python`, `py` that starts. In a plugin hook (`CLAUDE_PLUGIN_ROOT` set) `skillcheck` expects no skill
 links, and `stackconfig` takes `skills_dir` from where the tools sit when that folder holds `core/`.
+
+## onboard.py and dashboard.py
+
+`onboard.py` (`devloop.py onboard`, `devloop.py detect`) is preview-first: it detects config, machine resources,
+tools, harnesses, projects and active threads without mutating files or reading secrets. Presets (`autonomy`:
+`supervised`, `balanced`, `autonomous`) map onto `stop_nudges`, `resume_idle_min` and `resume_max_per_day` while
+preserving custom overrides unless `--force-preset` is given. `enroll-agent`, `unenroll-agent`, `enroll-project`,
+`unenroll-project` and `limits` validate changes and write only on `--apply` under `<config>.lock`, backing up the
+old file and writing a digest-checked rollback record beside the event log (`onboard rollback <record>` spares edits
+made since apply). Default `autonomy` (`""`) and `resources` (`{}`) are omitted on write for older-release
+compatibility. Running `onboard` in a terminal (or `--wizard`) opens the stdlib prompt wizard, defaulting to No.
+
+`dashboard.py` (`devloop.py dashboard [--port 8765] [--tasks <tasks.json>] [--no-open] [--once]`) serves a read-only
+single-file HTML/CSS/JS dashboard bound strictly to `127.0.0.1` (`GET`/`HEAD` only, strict CSP, `nosniff`, no
+`innerHTML` with dynamic data, integer project index allow-list, no secret values). It calls `loop.status(..., scan=False)`
+so reads never write to `learning.jsonl`, and falls back to core-only inbox and `ps` views when `orchestration-ext` is off.
 
 ## stackconfig.py and stalelock.py
 

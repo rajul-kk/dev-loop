@@ -18,6 +18,12 @@ the one that governs a step before acting, and before reporting done check the w
 
 ## Session or goal start
 
+0. **Guided onboarding** (only when unconfigured or asked): if `~/.devstack.json` is missing, `devloop.py detect --json`
+   reports `config.configured == false`, or the owner asks to configure/onboard, run `python <tools>/devloop.py detect --json`
+   (read-only) and show a compact choices table: detected environment, autonomy preset (`supervised` / `balanced` /
+   `autonomous` / keep defaults), projects and cross-thread enrollment, resource and usage limits, optional modules
+   (`install.py` preview only), and the terminal wizard / dashboard entrypoints. Write nothing until the owner responds;
+   always show the `devloop.py onboard ...` preview diff before running `--apply`. Skip when already configured.
 1. Read the status block. After a reboot, `devloop.py tick` restarts what `services` lists; restart any other
    scheduler and relaunch dead jobs (`commit-queue`, `jobs`, whichever are installed); log it in `context.md`.
 2. Resuming: read `handoff.md` first if it exists (`handoff`) and check its jobs, files and next action against

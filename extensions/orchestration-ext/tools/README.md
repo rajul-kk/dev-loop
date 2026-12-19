@@ -34,9 +34,10 @@ reading of it.
 
 ## inbox.py
 
-`devloop.py inbox [--json]` reads the projects discovered by `resume.graphs`, without sending or acknowledging
+`devloop.py inbox [--grouped] [--json]` reads the projects discovered by `resume.graphs`, without sending or acknowledging
 anything. It lists ready `owner: student` tasks and each distinct line beginning `Owner: ` in the project's
-`handoff.md`, plus expired handoffs and WARN/OVER budgets. Remove the question line once settled. JSON maps
+`handoff.md`, plus expired handoffs and WARN/OVER budgets. `--grouped` organizes approvals, decisions, blockers
+(including graph problems, down agents and open incidents), budgets, active flags and errors, reusing `loop.core_inbox_items`. Remove the question line once settled. JSON maps
 alert ids to text. A broken graph or ledger yields an error item; discovery depends on the same recent activity
 as resume. Keep sensitive details out of questions and task descriptions if you enable forwarding.
 
