@@ -5,11 +5,11 @@ CLI: python devloop.py status [--tasks <tasks.json>] [--json]
                      | away [--here | --scope project:<absolute-folder>] [--for 3d] [reason] | back [--scope ...]   (orchestration-ext)
                      | flags list | set <name> ... | clear <name> ...   (flags.py)
                      | tick                      (start dead daemons, run due periodic services: services.py)
-                     | inbox [--json] | ps [--json] | usage ... | releases ...   (orchestration-ext extension: its SKILL.md)
+                     | inbox [--grouped] [--json] | ps [--json] | usage ... | releases ...   (orchestration-ext extension: its SKILL.md)
                      | quality REPO REF PROFILE OUTPUT  (advisory comparison of trusted pytest snapshots: quality.py)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
                      | <tool> [args]             (tools: agents, handoffs, services, install, skills, sessions, events, learn, slots, queue,
-                                                  launch, receipts, brief)
+                                                  launch, receipts, brief, onboard, detect, dashboard)
 """
 import importlib
 import os
@@ -22,7 +22,7 @@ import hooks  # noqa: E402
 import stackconfig
 
 TOOLS = {name: name for name in ("quality", "flags", "agents", "handoffs", "services", "install", "learn", "slots", "launch",
-                                 "receipts", "brief")}
+                                 "receipts", "brief", "onboard", "dashboard")}
 EXT_TOOLS = ("inbox", "ps", "usage", "releases")  # the orchestration-ext extension; releases is machine-wide
 TOOLS.update(skills="skillcheck", sessions="resume", events="eventlog", queue="dispatch")
 TASK_VERBS = {"next", "blocked", "check", "claims", "plan", "claim", "renew", "release", "done", "drop", "start",
@@ -48,6 +48,8 @@ def main(argv):
         if cmd != "releases" and not stackconfig.CFG["orchestration"]:
             raise SystemExit(f'{cmd}: no project is listed in "orchestration" in ~/.devstack.json')
         return importlib.import_module(cmd).main(args)
+    elif cmd == "detect":
+        return importlib.import_module("onboard").main(["detect", *args])
     elif cmd in TOOLS:
         mod = importlib.import_module(TOOLS[cmd])
         return mod.main() if cmd == "skills" else mod.main(args)

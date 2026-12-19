@@ -1602,3 +1602,19 @@ def test_orchestration_extension_is_off_unless_installed_and_the_project_opts_in
     assert flags.can("resend-review", here)
     monkeypatch.chdir(graph.parent.parent)                                        # outside the opted-in project
     assert flags.can("resend-review", here) is None
+
+
+def test_devloop_core_onboard_and_dashboard_smoke(tmp_path, monkeypatch, capsys):
+    import devloop
+    import stackconfig
+    cfg_path = tmp_path / ".devstack.json"
+    monkeypatch.setenv("DEVSTACK_CONFIG", str(cfg_path))
+    monkeypatch.setattr(stackconfig, "CFG", stackconfig.load(cfg_path))
+    monkeypatch.setattr(stackconfig, "ext_tools", lambda: None)
+    import onboard
+    monkeypatch.setattr(onboard.resume, "graphs", lambda now=None: [])
+    monkeypatch.setattr(onboard.resume, "transcripts", lambda prefix="": [])
+    assert devloop.main(["detect", "--no-processes", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["config"]["configured"] is False
+    assert devloop.main(["dashboard", "--once"]) == 0
+    assert "overview" in json.loads(capsys.readouterr().out)

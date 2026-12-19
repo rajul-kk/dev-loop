@@ -229,6 +229,31 @@ def test_inbox_is_read_only_and_notifies_once_per_observed_episode(tmp_path, mon
     assert all(text.count(s) == 1 for s in ["choose", "pick a date", "WARN:", "Expired handoff: late"])
     assert text.count("OVER:") == 2
 
+
+def test_inbox_grouped_categorizes_and_core_status_scan_false(tmp_path, monkeypatch, capsys):
+    import devloop
+    import inbox
+    import learn
+    import loop
+    import usage
+
+    g = tmp_path / "tasks.json"
+    g.write_text(json.dumps({"tasks": {"ask": {"owner": "student", "what": "approve"}}, "ambitions": {}}))
+    g.with_name("handoff.md").write_text("Owner: pick preset\n")
+    monkeypatch.setattr(inbox.resume, "graphs", lambda now: [g])
+    monkeypatch.setitem(inbox.CFG, "budgets", {"runs": {"limit": 2, "per": "1d"}})
+    usage.add("runs", 2)
+    devloop.main(["inbox", "--grouped", "--json"])
+    grouped = json.loads(capsys.readouterr().out)
+    assert grouped["scope"].startswith("orchestration-ext")
+    assert len(grouped["approvals"]) == 1 and len(grouped["decisions"]) == 1
+    assert len(grouped["budgets"]) == 1
+    before = learn.LOG.read_text(encoding="utf-8") if learn.LOG.exists() else None
+    import argparse
+    loop.status(argparse.Namespace(tasks=str(g), json=True), scan=False)
+    after = learn.LOG.read_text(encoding="utf-8") if learn.LOG.exists() else None
+    assert after == before
+
 @pytest.mark.parametrize("hours", [["22:00", "22:00"], ["12:60", "02:00"], "00:00", [1, 2]])
 def test_inbox_refuses_invalid_quiet_hours(hours, monkeypatch):
     import inbox
