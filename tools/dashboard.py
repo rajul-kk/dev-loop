@@ -26,7 +26,7 @@ import taskgraph
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
        "connect-src 'self'; img-src 'none'; frame-ancestors 'none'")
 
-HTML = """<!doctype html>
+HTML = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -43,9 +43,9 @@ button,select{font:inherit;color:var(--fg);background:var(--card);border:1px sol
 button.active{border-color:var(--acc);color:var(--acc);font-weight:600}
 main{max-width:1180px;margin:0 auto;padding:18px 20px;display:grid;gap:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px}.card.wide{grid-column:1/-1}
 .card h2{margin:0 0 8px;font-size:14px}.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
+.twrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
 pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace;background:var(--bg);padding:8px;border-radius:6px}
 .warn{color:var(--warn)}.err{color:var(--err)}.ok{color:var(--ok)}.hide{display:none}
 </style>
@@ -70,9 +70,9 @@ pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-m
 <script>
 const S={tab:'overview',proj:0,projects:[],overview:null,inbox:null,tasks:null,ps:null,ctx:null};
 function el(t,p,c){const n=document.createElement(t);if(p)for(const[k,v]of Object.entries(p)){if(k==='class')n.className=v;else if(k==='text')n.textContent=v;else if(k==='onclick')n.onclick=v;else n.setAttribute(k,v);}if(c)for(const x of c)if(x!=null)n.append(typeof x==='string'?document.createTextNode(x):x);return n;}
-function card(title,children){return el('section',{class:'card'},[el('h2',{text:title}),...(Array.isArray(children)?children:[children])]);}
+function card(title,children,wide){return el('section',{class:wide?'card wide':'card'},[el('h2',{text:title}),...(Array.isArray(children)?children:[children])]);}
 function kv(pairs){const g=el('div',{class:'kv'});for(const[k,v]of pairs){g.append(el('span',{class:'muted',text:k}),el('span',{text:v==null?'—':String(v)}));}return g;}
-function table(cols,rows){if(!rows.length)return el('p',{class:'muted',text:'None.'});const t=el('table');t.append(el('thead',{},[el('tr',{},cols.map(c=>el('th',{text:c})))]));const tb=el('tbody');for(const r of rows)tb.append(el('tr',{},r.map(v=>el('td',{text:v==null?'—':String(v)}))));t.append(tb);return t;}
+function table(cols,rows){if(!rows.length)return el('p',{class:'muted',text:'None.'});const t=el('table');t.append(el('thead',{},[el('tr',{},cols.map(c=>el('th',{text:c})))]));const tb=el('tbody');for(const r of rows)tb.append(el('tr',{},r.map(v=>el('td',{text:v==null?'—':String(v)}))));t.append(tb);return el('div',{class:'twrap'},[t]);}
 async function get(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status+' '+await r.text());return r.json();}
 async function load(force){
   const q=force?'?refresh=1':'';
@@ -91,7 +91,7 @@ function renderOverview(){
   const g=el('div',{class:'grid'},[
     card('Configuration',kv([['Config',c.configured?'configured':'unconfigured'],['Autonomy',c.autonomy||'unset (defaults)'],['Modules',c.modules.join(', ')||'core only'],['Extension',c.ext_installed?'installed':'off'],['Staged',c.is_staged_release?'yes':'no']])),
     card('Machine & Limits',kv([['OS / Python',m.os+' / '+m.python],['CPUs',m.cpus],['RAM free',m.ram_free_gb+' / '+m.ram_total_gb+' GB'],['Slots',JSON.stringify(m.effective_limits.limits)],['Reserve / margin',m.effective_limits.os_reserve_gb+' / '+m.effective_limits.margin_gb+' GB'],['Env overrides',m.env_overrides.join(', ')||'none']])),
-    card('Status Summary',kv([['Active flags',Array.isArray(S.overview.status.flags)?S.overview.status.flags.length:'error'],['Open handoffs',Array.isArray(S.overview.status.handoffs)?S.overview.status.handoffs.length:'error'],['Down agents',Array.isArray(S.overview.status.agents)?S.overview.status.agents.length:'error'],['Resume due',Array.isArray(S.overview.status.resume)?S.overview.status.resume.length:'error'],['Learning',S.overview.status.learning&&S.overview.status.learning.line||S.overview.status.learning&&S.overview.status.learning.error||'—']])),
+    card('Status Summary',kv([['Active flags',Array.isArray(S.overview.status.flags)?S.overview.status.flags.length:'error'],['Open handoffs',Array.isArray(S.overview.status.handoffs)?S.overview.status.handoffs.length:'error'],['Down agents',Array.isArray(S.overview.status.agents)?S.overview.status.agents.length:'error'],['Resume due',Array.isArray(S.overview.status.resume)?S.overview.status.resume.length:'error'],['Learning',S.overview.status.learning&&S.overview.status.learning.line||S.overview.status.learning&&S.overview.status.learning.error||'—']]),true),
   ]);
   const projs=card('Projects ('+d.projects.length+')',table(['Name','Path','Tasks','Orch','Open','Live Claims'],d.projects.map(p=>[p.name,p.path,p.has_tasks?'yes':'no',p.in_orchestration?'yes':'no',p.open_tasks,p.live_claims.length])));
   return [g,projs];

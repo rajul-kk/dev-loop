@@ -50,6 +50,7 @@ def test_dashboard_http_endpoints_headers_and_read_only(tmp_path, monkeypatch):
             assert r.status == 200 and "Content-Security-Policy" in r.headers
             assert r.headers["X-Content-Type-Options"] == "nosniff"
             assert "dev-loop dashboard" in body
+            assert "join('\\n')" in body and "join('\n')" not in body
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview") as r:
             raw = r.read().decode("utf-8")
             assert "top-secret-value" not in raw and "super-secret" not in raw
