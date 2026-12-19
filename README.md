@@ -1,9 +1,33 @@
-# dev-loop
+<div align="center">
+
+<img src="assets/banner.svg" alt="dev-loop: keep a coding assistant on track across days, sessions, and parallel threads" width="100%">
+
+<p>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
+  <img alt="Zero runtime dependencies" src="https://img.shields.io/badge/dependencies-stdlib%20only-0EA5E9?style=flat-square">
+  <img alt="Preview-first setup" src="https://img.shields.io/badge/setup-preview--first-10B981?style=flat-square">
+  <img alt="Local read-only dashboard" src="https://img.shields.io/badge/dashboard-127.0.0.1%20read--only-8B5CF6?style=flat-square">
+  <a href="LICENSE"><img alt="MIT Licence" src="https://img.shields.io/badge/licence-MIT-64748B?style=flat-square"></a>
+</p>
+
+<p>
+  <a href="#quick-start-safe-preview-first">Quick start</a> ·
+  <a href="#guided-setup-and-configuration">Guided setup</a> ·
+  <a href="#project-files-plain-text-kept-in-your-project-folder">Project files</a> ·
+  <a href="#how-a-typical-work-loop-runs">Work loop</a> ·
+  <a href="#optional-add-ons">Add-ons</a> ·
+  <a href="#everyday-commands">Commands</a>
+</p>
+
+</div>
 
 **Keep a coding assistant on track across days, sessions, and parallel threads.**
 `dev-loop` is a small set of Markdown instructions ("skills") and Python command-line tools (standard library only, Python 3.10+) that store a project's plan, progress, decisions, and handoff notes as plain files on disk.
 
 Instead of relying on a long chat history that eventually gets summarized or forgotten, each session reads those files to see what is done, what is running, and what to work on next. Multiple sessions can share the same project by claiming separate tasks from one task file.
+
+> [!TIP]
+> Everything starts read-only. `detect`, `onboard`, and `install.py` preview every change before touching your config, links, or project files.
 
 ## What you can do with it
 
@@ -119,6 +143,10 @@ Each project using `dev-loop` keeps a small set of untracked files so sessions s
 To keep machine-specific details out of the shared instructions, your copy of **`LOCAL.md`** (created from `LOCAL.example.md`, gitignored) holds your local paths, repos, test commands, machine limits, and personal rules.
 
 ## How a typical work loop runs
+
+<p align="center">
+  <img src="assets/workflow.svg" alt="How one dev-loop work cycle connects to the next session through shared project files" width="100%">
+</p>
 
 When you say **"use devloop"**, the assistant follows the same ordered sequence for each change:
 

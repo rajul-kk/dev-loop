@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="dev-loop: carry coding projects across days, sessions, and parallel threads">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1320"/>
+      <stop offset="55%" stop-color="#11192b"/>
+      <stop offset="100%" stop-color="#0e1b29"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.9"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.16" cy="0.5" r="0.34">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#10b981" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0d1320" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#94a3b8" fill-opacity="0.12"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#dots)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#glow)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="19.25" fill="none" stroke="#334155" stroke-width="1.5" stroke-opacity="0.75"/>
+
+  <!-- Left geometric loop emblem -->
+  <g transform="translate(152,160)">
+    <circle r="76" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+    <!-- Loop arc -->
+    <path d="M 48 -42 A 64 64 0 1 0 60 22" fill="none" stroke="url(#ring)" stroke-width="10" stroke-linecap="round"/>
+    <!-- Arrowhead on loop -->
+    <path d="M 60 22 L 45 11 L 67 6 Z" fill="#34d399"/>
+    <!-- Three small milestone dots representing saved files / sessions -->
+    <circle cx="-38" cy="-51" r="6.5" fill="#60a5fa" stroke="#0d1320" stroke-width="2.5"/>
+    <circle cx="-55" cy="32" r="6.5" fill="#38bdf8" stroke="#0d1320" stroke-width="2.5"/>
+    <circle cx="20" cy="60" r="6.5" fill="#34d399" stroke="#0d1320" stroke-width="2.5"/>
+    <!-- Inner file card icon -->
+    <rect x="-24" y="-29" width="48" height="58" rx="7" fill="#162133" stroke="#475569" stroke-width="1.8"/>
+    <line x1="-13" y1="-13" x2="13" y2="-13" stroke="#60a5fa" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="-13" y1="0" x2="10" y2="0" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+    <line x1="-13" y1="12" x2="5" y2="12" stroke="#34d399" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- Title and tagline -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="278" y="128" font-size="66" font-weight="750" letter-spacing="-1.6" fill="#f8fafc">dev-loop</text>
+    <rect x="280" y="144" width="112" height="4" rx="2" fill="url(#accent)"/>
+    <text x="280" y="186" font-size="24" font-weight="400" fill="#cbd5e1">Keep a coding assistant on track across days, sessions, and parallel threads.</text>
+  </g>
+
+  <!-- Feature pills -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600">
+    <g transform="translate(280,218)">
+      <rect width="166" height="34" rx="17" fill="#172033" stroke="#334155" stroke-width="1.2"/>
+      <circle cx="18" cy="17" r="4" fill="#60a5fa"/>
+      <text x="30" y="22" fill="#e2e8f0">plain text files</text>
+    </g>
+    <g transform="translate(460,218)">
+      <rect width="162" height="34" rx="17" fill="#172033" stroke="#334155" stroke-width="1.2"/>
+      <circle cx="18" cy="17" r="4" fill="#38bdf8"/>
+      <text x="30" y="22" fill="#e2e8f0">python stdlib</text>
+    </g>
+    <g transform="translate(636,218)">
+      <rect width="150" height="34" rx="17" fill="#172033" stroke="#334155" stroke-width="1.2"/>
+      <circle cx="18" cy="17" r="4" fill="#34d399"/>
+      <text x="30" y="22" fill="#e2e8f0">preview-first</text>
+    </g>
+    <g transform="translate(800,218)">
+      <rect width="174" height="34" rx="17" fill="#172033" stroke="#334155" stroke-width="1.2"/>
+      <circle cx="18" cy="17" r="4" fill="#a78bfa"/>
+      <text x="30" y="22" fill="#e2e8f0">local dashboard</text>
+    </g>
+  </g>
+</svg>
