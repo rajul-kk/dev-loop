@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -63,10 +64,11 @@ def pins(a):
 def size(job, cls, gb):
     """(GB to reserve, why): a measured peak plus headroom, capped at what the machine can reserve, beats a lower guess."""
     seen = learn.peak_gb(job)
-    want = min(round(seen * HEADROOM, 1), round(slots.memory_gb()[0] - slots.OS_RESERVE_GB, 1)) if seen else None
+    cap = max(0.0, math.floor((slots.memory_gb()[0] - slots.effective_limits()["os_reserve_gb"]) * 10) / 10)
+    want = min(round(seen * HEADROOM, 1), cap) if seen else None
     if gb == "auto":
-        return (want, f"{job} peaked at {seen} GB") if want else (DEFAULT_GB[cls], "no measured peak yet: class default")
-    if want and want > float(gb):
+        return (want, f"{job} peaked at {seen} GB") if want is not None else (DEFAULT_GB[cls], "no measured peak yet: class default")
+    if want is not None and want > float(gb):
         return want, f"raised from {gb} GB: {job} peaked at {seen} GB"
     return float(gb), ""
 

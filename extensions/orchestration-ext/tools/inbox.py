@@ -1,6 +1,6 @@
 """Owner attention across discovered projects; only the singleton tick sends notifications.
 
-CLI: python inbox.py [--json]
+CLI: python inbox.py [--grouped] [--json]
 """
 
 import json
@@ -14,66 +14,74 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))  # the co
 
 import eventlog
 import handoffs
+import loop
 import resume
 import stackconfig
 import taskgraph
 import usage
 from stackconfig import CFG
 
-
-def owner_tasks(path):
-    tasks = taskgraph.load(path)
-    return {
-        f"task:{path}:{tid}": f"{path.parent}: {tid}: {tasks[tid].get('what', '')}"
-        for tid in taskgraph.ready(tasks)
-        if tasks[tid].get("owner") == "student"
-    }
+owner_tasks = loop.owner_tasks
+questions = loop.handoff_questions
 
 
-def questions(path):
+def _opted_paths(now):
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return {}
-    return {
-        f"question:{path}:{q}": f"{path.parent}: {q}"
-        for line in lines
-        if line.startswith("Owner: ") and (q := line[7:].strip())
-    }
+        return sorted({Path(p).resolve() for p in resume.graphs(now) if stackconfig.ext_project(Path(p).parent)}), None
+    except Exception as exc:  # noqa: BLE001
+        return [], f"Project discovery: {type(exc).__name__}"
+
+
+def _budget_alerts(now):
+    rows = []
+    if CFG["budgets"] != {}:
+        for name, used, limit, per, level in usage.report(now):
+            if level != "ok":
+                rows.append((f"budget:{name}:{level}", f"{level.upper()}: {name} {used:g} of {limit:g} in {per}", level))
+    return rows
 
 
 def items(now):
     """Return visible alerts and prefixes whose source was unavailable, not resolved."""
+    paths, disc_err = _opted_paths(now)
     out, unknown = {}, []
-    try:
-        paths = {Path(p).resolve() for p in resume.graphs(now) if stackconfig.ext_project(Path(p).parent)}
-    except Exception as exc:  # noqa: BLE001
-        paths = set()
+    if disc_err:
         unknown.extend(("task:", "question:"))
-        out["error:projects"] = f"Project discovery: {type(exc).__name__}"
-    for graph in sorted(paths):
-        for path, kind, read in ((graph, "task", owner_tasks), (graph.with_name("handoff.md"), "question", questions)):
-            try:
-                out.update(read(path))
-            except Exception as exc:  # noqa: BLE001
-                unknown.append(f"{kind}:{path}:")
-                out[f"error:{path}"] = f"{path}: {type(exc).__name__}"
+        out["error:projects"] = disc_err
+    core_out, _, core_unknown = loop.core_inbox_items(paths, now, pending_fn=handoffs.pending)
+    out.update(core_out)
+    unknown.extend(core_unknown)
     try:
-        for hid, state in handoffs.pending(now).items():
-            if state == "expired":
-                out[f"expired:{hid}"] = f"Expired handoff: {hid}"
-    except Exception as exc:  # noqa: BLE001
-        unknown.append("expired:")
-        out["error:handoffs"] = f"Handoffs: {type(exc).__name__}"
-    try:
-        if CFG["budgets"] != {}:
-            for name, used, limit, per, level in usage.report(now):
-                if level != "ok":
-                    out[f"budget:{name}:{level}"] = f"{level.upper()}: {name} {used:g} of {limit:g} in {per}"
+        for key, text, _ in _budget_alerts(now):
+            out[key] = text
     except Exception as exc:  # noqa: BLE001
         unknown.append("budget:")
         out["error:budgets"] = f"Budgets: {type(exc).__name__}"
     return out, tuple(unknown)
+
+
+def structured(now=None):
+    """Unified owner inbox grouped by approvals, decisions, blockers, budgets, flags and errors."""
+    now = now or datetime.now()
+    paths, disc_err = _opted_paths(now)
+    _, buckets, _ = loop.core_inbox_items(paths, now, pending_fn=handoffs.pending)
+    extra = loop.core_blockers(paths, now)
+    groups = {
+        "scope": f"orchestration-ext ({len(paths)} projects)",
+        "approvals": buckets["approvals"],
+        "decisions": buckets["decisions"],
+        "blockers": buckets["blockers"] + extra["blockers"],
+        "budgets": [],
+        "flags": extra["flags"],
+        "errors": ([{"id": "error:projects", "kind": "error", "text": disc_err, "source": "projects"}] if disc_err else [])
+                  + buckets["errors"] + extra["errors"],
+    }
+    try:
+        for key, text, level in _budget_alerts(now):
+            groups["budgets"].append({"id": key, "kind": f"budget_{level}", "text": text, "source": "usage"})
+    except Exception as exc:  # noqa: BLE001
+        groups["errors"].append({"id": "error:budgets", "kind": "error", "text": f"Budgets: {type(exc).__name__}", "source": "usage"})
+    return groups
 
 
 def quiet(now):
@@ -122,11 +130,27 @@ def notify(now):
         taskgraph.write_atomic(path, json.dumps(sorted(sent.union(current))))
 
 
+def _format_grouped(groups):
+    lines = [f"Scope: {groups['scope']}"]
+    for key in ("approvals", "decisions", "blockers", "budgets", "flags", "errors"):
+        items_list = groups[key]
+        if not items_list:
+            continue
+        lines.append(f"{key} ({len(items_list)}):")
+        for entry in items_list:
+            lines.append(f"  - [{entry['kind']}] {entry['text']}")
+    return "\n".join(lines) if len(lines) > 1 else f"Inbox empty ({groups['scope']})"
+
+
 def main(argv):
-    if argv not in ([], ["--json"]):
+    if argv in ([], ["--json"]):
+        rows, _ = items(datetime.now())
+        print(json.dumps(rows, indent=1) if argv else "\n".join(rows.values()) or "Inbox empty")
+    elif argv in (["--grouped"], ["--grouped", "--json"], ["--json", "--grouped"]):
+        groups = structured(datetime.now())
+        print(json.dumps(groups, indent=1, allow_nan=False) if "--json" in argv else _format_grouped(groups))
+    else:
         raise SystemExit(__doc__)
-    rows, _ = items(datetime.now())
-    print(json.dumps(rows, indent=1) if argv else "\n".join(rows.values()) or "Inbox empty")
 
 
 if __name__ == "__main__":

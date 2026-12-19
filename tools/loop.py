@@ -95,10 +95,102 @@ def watches_section(sched=SCHED):
     return [dict(id=w["id"], state=f"fired {w['started']} pid {w.get('pid')}" if "started" in w else "armed") for w in ws]
 
 
+def owner_tasks(path):
+    """Ready owner-assigned tasks in `path`, keyed by task alert id."""
+    tasks = taskgraph.load(path)
+    return {
+        f"task:{path}:{tid}": f"{path.parent}: {tid}: {tasks[tid].get('what', '')}"
+        for tid in taskgraph.ready(tasks)
+        if tasks[tid].get("owner") == "student"
+    }
+
+
+def handoff_questions(path):
+    """Distinct `Owner: ` lines in `path`, keyed by question alert id."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    return {
+        f"question:{path}:{q}": f"{path.parent}: {q}"
+        for line in lines
+        if line.startswith("Owner: ") and (q := line[7:].strip())
+    }
+
+
+def core_inbox_items(paths, now=None, pending_fn=None):
+    """Collect core inbox alerts, categorized buckets and unreadable prefixes."""
+    out, unknown = {}, []
+    buckets = {"approvals": [], "decisions": [], "blockers": [], "errors": []}
+    for graph in sorted({Path(p).resolve() for p in paths}):
+        for path, kind, bucket, read in (
+            (graph, "task", "approvals", owner_tasks),
+            (graph.with_name("handoff.md"), "question", "decisions", handoff_questions),
+        ):
+            try:
+                found = read(path)
+                out.update(found)
+                for key, text in found.items():
+                    buckets[bucket].append({"id": key, "kind": kind, "text": text, "source": graph.parent.as_posix()})
+            except Exception as exc:  # noqa: BLE001  one unreadable source must not hide the others
+                unknown.append(f"{kind}:{path}:")
+                msg = f"{path}: {type(exc).__name__}"
+                out[f"error:{path}"] = msg
+                buckets["errors"].append({"id": f"error:{path}", "kind": "error", "text": msg, "source": str(path)})
+    try:
+        for hid, state in (pending_fn or handoffs.pending)(now).items():
+            if state == "expired":
+                msg = f"Expired handoff: {hid}"
+                out[f"expired:{hid}"] = msg
+                buckets["blockers"].append({"id": f"expired:{hid}", "kind": "expired_handoff", "text": msg, "source": "handoffs"})
+    except Exception as exc:  # noqa: BLE001  one unreadable source must not hide the others
+        unknown.append("expired:")
+        msg = f"Handoffs: {type(exc).__name__}"
+        out["error:handoffs"] = msg
+        buckets["errors"].append({"id": "error:handoffs", "kind": "error", "text": msg, "source": "handoffs"})
+    return out, buckets, tuple(unknown)
+
+
+def core_blockers(paths, now=None):
+    """Read-only blockers, active flags and per-source errors across `paths`."""
+    import learn
+    blockers, active_flags, errors = [], [], []
+    for graph in sorted({Path(p).resolve() for p in paths}):
+        try:
+            doc = taskgraph.load_doc(graph)
+            for prob in taskgraph.check(doc["tasks"]) + taskgraph.ambition_problems(doc):
+                blockers.append({"id": f"graph:{graph}:{prob}", "kind": "graph_problem", "text": prob, "source": graph.parent.as_posix()})
+        except Exception as exc:  # noqa: BLE001
+            errors.append({"id": f"error:{graph}", "kind": "error", "text": f"{graph}: {type(exc).__name__}", "source": str(graph)})
+    try:
+        for name, info in sorted(agents.downs(now).items()):
+            blockers.append({"id": f"agent_down:{name}", "kind": "agent_down",
+                             "text": f"{name} down until {info['until']} ({info['reason'][:80]})", "source": "agents"})
+    except Exception as exc:  # noqa: BLE001
+        errors.append({"id": "error:agents", "kind": "error", "text": f"Agents: {type(exc).__name__}", "source": "agents"})
+    try:
+        for inc in learn.open_incidents():
+            blockers.append({"id": f"incident:{inc['id']}", "kind": "incident",
+                             "text": f"{inc['id']}: {inc.get('what', '')[:120]}", "source": inc.get("source", "learning")})
+    except Exception as exc:  # noqa: BLE001
+        errors.append({"id": "error:learning", "kind": "error", "text": f"Learning: {type(exc).__name__}", "source": "learning"})
+    try:
+        for fl in flags.active(now):
+            active_flags.append({"id": f"flag:{fl['name']}:{fl['scope']}", "kind": fl["name"],
+                                 "text": flags.describe(fl), "source": fl["scope"]})
+    except Exception as exc:  # noqa: BLE001
+        errors.append({"id": "error:flags", "kind": "error", "text": f"Flags: {type(exc).__name__}", "source": "flags"})
+    return {"blockers": blockers, "flags": active_flags, "errors": errors}
+
+
+def _default_learning(a):
+    return learning_section()
+
+
 SECTIONS = [("flags", lambda a: flags_section(a)), ("tasks", lambda a: tasks_section(a.tasks)), ("jobs", lambda a: jobs_section()),
             ("machine", lambda a: machine_section()), ("timer", lambda a: timer_section()),
             ("watches", lambda a: watches_section()), ("memory", lambda a: memlint.lint() if (memlint.SHARED / "INDEX.md").exists() else {"error": "no shared memory (optional)"}),
-            ("skills", lambda a: skillcheck.check()), ("learning", lambda a: learning_section()),
+            ("skills", lambda a: skillcheck.check()), ("learning", _default_learning),
             ("resume", lambda a: resume_section()), ("services", lambda a: sorted(services.view().items())),
             ("handoffs", lambda a: sorted(handoffs.pending().items())),
             ("agents", lambda a: sorted(agents.downs().items())), ("usage", lambda a: usage_section(a))]
@@ -125,8 +217,10 @@ def resume_section():
     return [f"{s} ({p.parent.name}) idle {i} min, {w}" for p in resume.graphs() for s, _, i, w in resume.due(p)]
 
 
-def learning_section():
+def learning_section(scan=True):
     import learn
+    if not scan:
+        return {"line": learn.summary(learn.report())}
     try:
         learn.scan()
     except SystemExit as exc:    # another session's scan holds the lock
@@ -138,7 +232,7 @@ NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown o
 EXT_SECTIONS = {"usage"}  # shown only in a project opted in to the orchestration extension
 
 
-def status(a):
+def status(a, scan=True):
     out = {}
     for name, fn in SECTIONS:
         if name in NEEDS and NEEDS[name] not in CFG["modules"]:
@@ -146,7 +240,7 @@ def status(a):
         if name in EXT_SECTIONS and not stackconfig.ext_on(project(a)):
             continue
         try:
-            out[name] = fn(a)
+            out[name] = learning_section(scan=scan) if fn is _default_learning else fn(a)
         except FileNotFoundError as exc:    # a module or file this machine has not set up yet
             out[name] = {"error": f"not set up ({exc.filename} missing)"}
         except Exception as exc:  # noqa: BLE001  one broken source must not hide the others
