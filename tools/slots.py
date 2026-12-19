@@ -4,6 +4,7 @@ CLI: python slots.py status | acquire <job> <light|medium|heavy> <ram_gb> <expec
 """
 import ctypes
 import json
+import math
 import os
 import sys
 import time
@@ -21,6 +22,70 @@ MARGIN_GB = float(os.environ.get("SLOTS_MARGIN_GB", 2.0))  # lower only with the
 # free RAM a medium job needs beside a heavy one; SLOTS_MEDIUM_MIN_FREE_GB lowers it for one call when the user allows
 MEDIUM_MIN_FREE_GB = float(os.environ.get("SLOTS_MEDIUM_MIN_FREE_GB", 4.0))
 RAMP_MIN = 5  # a job this new may not have allocated its RAM yet, so free RAM still counts it as free
+RESOURCE_FLOATS = ("os_reserve_gb", "margin_gb", "medium_min_free_gb")
+RESOURCE_CLASSES = ("light", "medium", "heavy")
+
+
+def validate_resources(res):
+    """Validate CFG['resources'] shape and values, raising ValueError with the exact key path."""
+    if res is None or res == {}:
+        return {}
+    if not isinstance(res, dict):
+        raise ValueError("resources: expected an object")
+    unknown = sorted(set(res) - {*RESOURCE_FLOATS, "limits"})
+    if unknown:
+        raise ValueError(f"resources: unknown keys {unknown}")
+    out = {}
+    for k in RESOURCE_FLOATS:
+        if k not in res:
+            continue
+        v = res[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+            raise ValueError(f"resources.{k}: expected a finite non-negative number")
+        out[k] = float(v)
+    if "limits" in res:
+        lim = res["limits"]
+        if not isinstance(lim, dict):
+            raise ValueError("resources.limits: expected an object")
+        bad = sorted(set(lim) - set(RESOURCE_CLASSES))
+        if bad:
+            raise ValueError(f"resources.limits: unknown classes {bad}")
+        out["limits"] = {}
+        for k, v in lim.items():
+            if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                raise ValueError(f"resources.limits.{k}: expected a non-negative integer")
+            out["limits"][k] = v
+    return out
+
+
+def effective_limits(cfg=None, env=None):
+    """Resolve slot limits and RAM knobs with precedence SLOTS_* env > CFG['resources'] > defaults."""
+    cfg = CFG if cfg is None else cfg
+    env = os.environ if env is None else env
+    limits = dict(LIMIT)
+    floats = {"os_reserve_gb": float(OS_RESERVE_GB), "margin_gb": float(MARGIN_GB),
+              "medium_min_free_gb": float(MEDIUM_MIN_FREE_GB)}
+    sources = {k: "default" for k in RESOURCE_FLOATS}
+    sources.update({f"limits.{k}": "default" for k in RESOURCE_CLASSES})
+    res = validate_resources(cfg.get("resources", {}))
+    for k in RESOURCE_FLOATS:
+        if k in res:
+            floats[k] = res[k]
+            sources[k] = "config"
+    for k, v in res.get("limits", {}).items():
+        limits[k] = v
+        sources[f"limits.{k}"] = "config"
+    for k, name in (("os_reserve_gb", "SLOTS_OS_RESERVE_GB"), ("margin_gb", "SLOTS_MARGIN_GB"),
+                    ("medium_min_free_gb", "SLOTS_MEDIUM_MIN_FREE_GB")):
+        if name in env:
+            floats[k] = float(env[name])
+            sources[k] = "env"
+    for k in RESOURCE_CLASSES:
+        name = f"SLOTS_{k.upper()}_LIMIT"
+        if name in env:
+            limits[k] = int(env[name])
+            sources[f"limits.{k}"] = "env"
+    return {"limits": limits, **floats, "sources": sources}
 
 
 class _MEM(ctypes.Structure):
@@ -137,21 +202,23 @@ def _drop_heavy_dir(root, sid):
         pass
 
 
-def decide(cls, ram_gb, live, total_gb, free_gb, heavy_dir_held):
+def decide(cls, ram_gb, live, total_gb, free_gb, heavy_dir_held, eff=None):
     """Pure rule: (ok, reason). Kept separate so it can be tested without files or the OS."""
-    if cls not in LIMIT:
+    eff = effective_limits() if eff is None else eff
+    limits = eff["limits"]
+    if cls not in limits:
         return False, f"unknown class {cls}"
-    if sum(h["cls"] == cls for h in live) >= LIMIT[cls]:
-        return False, f"all {LIMIT[cls]} {cls} slots taken"
+    if sum(h["cls"] == cls for h in live) >= limits[cls]:
+        return False, f"all {limits[cls]} {cls} slots taken"
     if cls == "heavy" and heavy_dir_held:
         return False, f"{ROOT / 'heavy'} is held (older convention)"
     reserved = sum(h["ram_gb"] for h in live)
-    if reserved + ram_gb > total_gb - OS_RESERVE_GB:
-        return False, f"RAM budget: {reserved:.1f} GB reserved + {ram_gb} > {total_gb - OS_RESERVE_GB:.1f}"
-    if free_gb < ram_gb + MARGIN_GB:
-        return False, f"free RAM {free_gb:.1f} GB < {ram_gb} + {MARGIN_GB}"
-    if cls == "medium" and (heavy_dir_held or any(h["cls"] == "heavy" for h in live)) and free_gb < MEDIUM_MIN_FREE_GB:
-        return False, f"a heavy job runs and free RAM {free_gb:.1f} GB < {MEDIUM_MIN_FREE_GB}"
+    if reserved + ram_gb > total_gb - eff["os_reserve_gb"]:
+        return False, f"RAM budget: {reserved:.1f} GB reserved + {ram_gb} > {total_gb - eff['os_reserve_gb']:.1f}"
+    if free_gb < ram_gb + eff["margin_gb"]:
+        return False, f"free RAM {free_gb:.1f} GB < {ram_gb} + {eff['margin_gb']}"
+    if cls == "medium" and (heavy_dir_held or any(h["cls"] == "heavy" for h in live)) and free_gb < eff["medium_min_free_gb"]:
+        return False, f"a heavy job runs and free RAM {free_gb:.1f} GB < {eff['medium_min_free_gb']}"
     return True, "ok"
 
 
@@ -222,7 +289,14 @@ def main(argv):
     cmd = argv[0] if argv else "status"
     if cmd == "status":
         total, free = memory_gb()
-        print(f"RAM {free:.1f} of {total:.1f} GB free; heavy dir {'held' if (ROOT / 'heavy').exists() else 'free'}")
+        eff = effective_limits()
+        lim = eff["limits"]
+        env_keys = [k for k, src in eff["sources"].items() if src == "env"]
+        note = f"; env overrides config: {', '.join(env_keys)}" if env_keys else ""
+        print(f"RAM {free:.1f} of {total:.1f} GB free; heavy dir {'held' if (ROOT / 'heavy').exists() else 'free'}; "
+              f"limits light={lim['light']} medium={lim['medium']} heavy={lim['heavy']}, "
+              f"reserve={eff['os_reserve_gb']:g} GB, margin={eff['margin_gb']:g} GB, "
+              f"medium_min_free={eff['medium_min_free_gb']:g} GB{note}")
         for h in holders(prune=False):
             print(f"  {h['id']} {h['cls']:6s} {h['ram_gb']:4.1f} GB  {h['job']}  since {h['start']}{holder_label(h)}")
     elif cmd == "acquire":

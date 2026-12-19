@@ -39,6 +39,8 @@ DEFAULTS = {
     "quiet_hours": [],
     "budgets": {},                                            # usage.py: resource -> {limit, per: 5h|7d, warn: 0.8}; warns only
     "orchestration": [],                                      # project folders opted in to the orchestration-ext extension
+    "autonomy": "",                                           # optional preset label: "", supervised, balanced, autonomous
+    "resources": {},                                          # optional slots/RAM limits: os_reserve_gb, margin_gb, medium_min_free_gb, limits
 }
 EXT = "orchestration-ext"
 

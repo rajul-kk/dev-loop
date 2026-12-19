@@ -34,9 +34,12 @@ def _write(root, t):
 
 def request(job, cls, ram_gb, expected_min, pid, root=slots.ROOT, mem=slots.memory_gb):
     """Ticket id, or None and why when the job could never get a slot."""
-    if cls not in slots.LIMIT:
+    eff = slots.effective_limits()
+    if cls not in eff["limits"]:
         return None, f"unknown class {cls}"
-    if float(ram_gb) > mem()[0] - slots.OS_RESERVE_GB:
+    if eff["limits"][cls] <= 0:
+        return None, f"all 0 {cls} slots taken"
+    if float(ram_gb) > mem()[0] - eff["os_reserve_gb"]:
         return None, f"{ram_gb} GB is more than this machine can ever reserve"
     t = {"id": uuid.uuid4().hex[:8], "job": job, "cls": cls, "ram_gb": float(ram_gb),
          "expected_min": float(expected_min), "pid": int(pid)}
@@ -83,7 +86,7 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
                 granted.append((t["id"], sid))
                 continue
             live = slots.holders(root)
-            if sum(h["cls"] == t["cls"] for h in live) < slots.LIMIT[t["cls"]] and not (
+            if sum(h["cls"] == t["cls"] for h in live) < slots.effective_limits()["limits"][t["cls"]] and not (
                     t["cls"] == "heavy" and (root / "heavy").exists()):
                 break
             full.add(t["cls"])  # an older ticket of this class waits, so a slot freed mid-pass stays its
