@@ -1617,4 +1617,4 @@ def test_devloop_core_onboard_and_dashboard_smoke(tmp_path, monkeypatch, capsys)
     assert devloop.main(["detect", "--no-processes", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["config"]["configured"] is False
     assert devloop.main(["dashboard", "--once"]) == 0
-    assert "overview" in json.loads(capsys.readouterr().out)
+    assert "inbox" in json.loads(capsys.readouterr().out)

@@ -232,9 +232,11 @@ NEEDS = {"timer": "commit-queue", "watches": "commit-queue"}  # sections shown o
 EXT_SECTIONS = {"usage"}  # shown only in a project opted in to the orchestration extension
 
 
-def status(a, scan=True):
+def status(a, scan=True, only=None):
     out = {}
     for name, fn in SECTIONS:
+        if only and name not in only:
+            continue
         if name in NEEDS and NEEDS[name] not in CFG["modules"]:
             continue
         if name in EXT_SECTIONS and not stackconfig.ext_on(project(a)):
