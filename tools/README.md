@@ -35,7 +35,8 @@ the behaviour.
 | `pack.py`, `hook.sh` | the plugin manifests, written from the skill tree; the plugin hooks' Python launcher |
 | `stackconfig.py` | per-machine settings over portable defaults |
 | `onboard.py` | environment detection, autonomy presets, enrollment, resource/budget planning, terminal wizard and rollback |
-| `dashboard.py` | local read-only web dashboard (`127.0.0.1`) over status, inbox, tasks, running items and context |
+| `dashboard.py`, `dashboard_page.py` | local read-only web dashboard (`127.0.0.1`): what needs the owner, running work, each project's tasks and notes, the machine |
+| `mcp_server.py` | MCP server whose one tool shows that dashboard inside a chat |
 | `stalelock.py`, `container_done.py` | helpers |
 
 The tools marked (extension) are in `extensions/orchestration-ext/tools/`, documented in its [README](../extensions/orchestration-ext/tools/README.md); they work only where that extension is on.
@@ -369,7 +370,7 @@ while any is stale; the suite runs it. The plugin hooks call `sh hook.sh <hook>`
 of `python3`, `python`, `py` that starts. In a plugin hook (`CLAUDE_PLUGIN_ROOT` set) `skillcheck` expects no skill
 links, and `stackconfig` takes `skills_dir` from where the tools sit when that folder holds `core/`.
 
-## onboard.py and dashboard.py
+## onboard.py, dashboard.py and mcp_server.py
 
 `onboard.py` (`devloop.py onboard`, `devloop.py detect`) is preview-first: it detects config, machine resources,
 tools, harnesses, projects and active threads without mutating files or reading secrets. Presets (`autonomy`:
@@ -380,10 +381,26 @@ old file and writing a digest-checked rollback record beside the event log (`onb
 made since apply). Default `autonomy` (`""`) and `resources` (`{}`) are omitted on write for older-release
 compatibility. Running `onboard` in a terminal (or `--wizard`) opens the stdlib prompt wizard, defaulting to No.
 
-`dashboard.py` (`devloop.py dashboard [--port 8765] [--tasks <tasks.json>] [--no-open] [--once]`) serves a read-only
-single-file HTML/CSS/JS dashboard bound strictly to `127.0.0.1` (`GET`/`HEAD` only, strict CSP, `nosniff`, no
-`innerHTML` with dynamic data, integer project index allow-list, no secret values). It calls `loop.status(..., scan=False)`
-so reads never write to `learning.jsonl`, and falls back to core-only inbox and `ps` views when `orchestration-ext` is off.
+`dashboard.py` (`devloop.py dashboard [--port 8765] [--tasks <tasks.json>] [--no-open | --app | --once | --shortcut]`)
+serves a read-only single-file page bound strictly to `127.0.0.1` (`GET`/`HEAD` only, other `Host` names refused, strict
+CSP, `nosniff`, no `innerHTML`, notes only for listed project paths, no secret values or claim tokens). It calls
+`loop.status(..., scan=False)` so reads never write to `learning.jsonl`, and falls back to core-only inbox and `ps` views
+when `orchestration-ext` is off.
+
+| Route | Returns |
+|---|---|
+| `/` | the page with the snapshot already inside, so the first paint needs no second request |
+| `/api/snapshot` | everything but the notes; `304` when nothing changed, `?refresh=1` also rereads the machine facts |
+| `/api/notes?project=<path>` | `handoff.md` and the ends of `context.md` and `decisions.md` |
+| `/manifest.webmanifest`, `/icon.svg` | what a browser needs to install the page as an app |
+
+Task files are read on every request. Finding projects and reading machine facts is slower, so that part is kept for 30
+seconds and then renewed in the background; past two minutes a request waits for a new copy. The page and icon live in
+`dashboard_page.py` because staged releases copy only scripts.
+
+`mcp_server.py` speaks MCP over stdio. Its tool `devloop_dashboard` returns a summary of a few lines for the model and
+points to the resource `ui://devloop/dashboard`, the same page, for clients that support MCP Apps. Inside a frame the page
+takes its data, theme and refreshes from the host, and leaves out the notes tabs.
 
 ## stackconfig.py and stalelock.py
 

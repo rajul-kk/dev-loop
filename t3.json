@@ -1,0 +1,12 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    {
+      "name": "Dashboard",
+      "command": "python tools/devloop.py dashboard --no-open",
+      "icon": "play",
+      "previewUrl": "http://127.0.0.1:8765/",
+      "autoOpenPreview": true
+    }
+  ]
+}
