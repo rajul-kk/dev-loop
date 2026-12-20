@@ -33,30 +33,121 @@ HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>dev-loop dashboard</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#181c24;--muted:#5c6575;--bd:#dce1ea;--acc:#1f5eff;--warn:#b45309;--err:#b91c1c;--ok:#15803d}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#171b24;--fg:#e6eaf2;--muted:#9aa3b2;--bd:#283040;--acc:#6ea0ff;--warn:#f59e0b;--err:#f87171;--ok:#4ade80}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--fg)}
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--bd)}
-h1{margin:0;font-size:16px}small,.muted{color:var(--muted)}.badge{display:inline-block;padding:2px 8px;border:1px solid var(--bd);border-radius:99px;font-size:12px}
-nav{display:flex;flex-wrap:wrap;gap:6px;padding:10px 20px;border-bottom:1px solid var(--bd);background:var(--card)}
-button,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:5px 10px;cursor:pointer}
-button.active{border-color:var(--acc);color:var(--acc);font-weight:600}
-main{max-width:1180px;margin:0 auto;padding:18px 20px;display:grid;gap:14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px}.card.wide{grid-column:1/-1}
-.card h2{margin:0 0 8px;font-size:14px}.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
-.twrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);vertical-align:top}
-pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace;background:var(--bg);padding:8px;border-radius:6px}
-.warn{color:var(--warn)}.err{color:var(--err)}.ok{color:var(--ok)}.hide{display:none}
+:root{
+  --bg:#0b1120;--bg2:#0f172a;--card:#131c2e;--card-hi:#182338;--bd:#243046;--bd-soft:#1c273b;
+  --fg:#f1f5f9;--fg2:#cbd5e1;--muted:#7e8fa6;
+  --acc:#60a5fa;--acc-bg:rgba(96,165,250,.12);--acc-bd:rgba(96,165,250,.35);
+  --sky:#38bdf8;--purp:#a78bfa;--purp-bg:rgba(167,139,250,.12);
+  --ok:#34d399;--ok-bg:rgba(52,211,153,.12);--ok-bd:rgba(52,211,153,.32);
+  --warn:#fbbf24;--warn-bg:rgba(251,191,36,.12);
+  --err:#f87171;--err-bg:rgba(248,113,113,.12);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  --r:12px;--rs:8px;
+}
+@media(prefers-color-scheme:light){:root{
+  --bg:#f4f6fa;--bg2:#ffffff;--card:#ffffff;--card-hi:#f8fafc;--bd:#dde3ec;--bd-soft:#eaedf2;
+  --fg:#0f172a;--fg2:#334155;--muted:#64748b;
+  --acc:#2563eb;--acc-bg:rgba(37,99,235,.08);--acc-bd:rgba(37,99,235,.28);
+  --sky:#0284c7;--purp:#7c3aed;--purp-bg:rgba(124,58,237,.08);
+  --ok:#059669;--ok-bg:rgba(5,150,105,.09);--ok-bd:rgba(5,150,105,.28);
+  --warn:#b45309;--warn-bg:rgba(180,83,9,.09);
+  --err:#dc2626;--err-bg:rgba(220,38,38,.09);
+}}
+*{box-sizing:border-box}
+body{margin:0;font:13.5px/1.5 var(--sans);background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
+.shell{max-width:1160px;margin:0 auto;padding:16px 18px 28px;display:grid;gap:14px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--card);border:1px solid var(--bd);border-radius:var(--r)}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.logo{flex:0 0 30px;width:30px;height:30px}
+.brand h1{margin:0;font-size:15.5px;font-weight:700;letter-spacing:-.2px;line-height:1.15}
+.meta{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:440px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select,button{font:inherit;font-size:12.5px;color:var(--fg);background:var(--bg2);border:1px solid var(--bd);border-radius:var(--rs);padding:6px 10px;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+select{max-width:250px}
+button:hover,select:hover{border-color:var(--acc-bd);background:var(--card-hi)}
+.ro-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;background:var(--ok-bg);border:1px solid var(--ok-bd);color:var(--ok);font:600 10.5px/1 var(--mono);letter-spacing:.4px;text-transform:uppercase}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+nav{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;background:var(--card);border:1px solid var(--bd);border-radius:var(--r);width:fit-content;max-width:100%}
+nav button{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;background:transparent;color:var(--muted);font-weight:500;padding:6px 12px;border-radius:var(--rs)}
+nav button:hover{color:var(--fg);background:var(--card-hi);border-color:transparent}
+nav button.active{color:var(--acc);background:var(--acc-bg);border-color:var(--acc-bd);font-weight:600}
+.cnt{display:inline-block;padding:1px 6px;border-radius:99px;font:600 10.5px/1.3 var(--mono);background:var(--bd-soft);color:var(--fg2);font-variant-numeric:tabular-nums}
+nav button.active .cnt{background:var(--acc-bg);color:var(--acc)}
+.cnt.warn{background:var(--warn-bg);color:var(--warn)}
+main{display:grid;gap:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.kpi{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:13px 15px;display:grid;gap:4px}
+.kpi-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.45px;color:var(--muted)}
+.kpi-val{font-size:21px;font-weight:700;letter-spacing:-.4px;font-variant-numeric:tabular-nums;line-height:1.15}
+.kpi-sub{font-size:11.5px;color:var(--muted)}
+.bar{height:5px;border-radius:99px;background:var(--bd-soft);overflow:hidden;margin-top:4px}
+.bar>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--acc),var(--ok))}
+.bar.warn>i{background:var(--warn)}.bar.err>i{background:var(--err)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:15px 16px;min-width:0}
+.card.wide{grid-column:1/-1}
+.card.accent-blue{border-left:3px solid var(--acc)}
+.card.accent-purp{border-left:3px solid var(--purp)}
+.card.accent-err{border-left:3px solid var(--err)}
+.card.accent-warn{border-left:3px solid var(--warn)}
+.card.accent-sky{border-left:3px solid var(--sky)}
+.chead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.card h2{margin:0;font-size:12.5px;font-weight:700;text-transform:uppercase;letter-spacing:.45px;color:var(--fg2)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:13px;align-items:center}
+.kv>.k{color:var(--muted);font-size:12.5px}
+.kv>.v{min-width:0;word-break:break-word}
+.chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;background:var(--bg2);border:1px solid var(--bd);font:500 11.5px/1.4 var(--mono);color:var(--fg2);white-space:nowrap}
+.chip.ok{background:var(--ok-bg);border-color:var(--ok-bd);color:var(--ok)}
+.chip.acc{background:var(--acc-bg);border-color:var(--acc-bd);color:var(--acc)}
+.chip.warn{background:var(--warn-bg);border-color:transparent;color:var(--warn)}
+.chip.err{background:var(--err-bg);border-color:transparent;color:var(--err)}
+.chip.purp{background:var(--purp-bg);border-color:transparent;color:var(--purp)}
+.lmetrics{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.lstat{background:var(--bg2);border:1px solid var(--bd-soft);border-radius:var(--rs);padding:7px 11px;display:grid;gap:1px}
+.lstat b{font-size:14.5px;font-variant-numeric:tabular-nums}.lstat span{font-size:11px;color:var(--muted)}
+.lgroup{margin-top:8px;display:grid;gap:5px}
+.lgroup-t{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.35px}
+.twrap{overflow-x:auto;margin:0 -4px;padding:0 4px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;padding:7px 8px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.35px;color:var(--muted);border-bottom:1px solid var(--bd);white-space:nowrap}
+td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--bd-soft);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+tbody tr.click{cursor:pointer}tbody tr.click:hover{background:var(--card-hi)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.pname{font-weight:600;color:var(--fg)}.ppath{display:block;font:11px/1.35 var(--mono);color:var(--muted);margin-top:1px}
+pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:12px/1.5 var(--mono);background:var(--bg2);border:1px solid var(--bd-soft);padding:10px 12px;border-radius:var(--rs);color:var(--fg2);max-height:360px;overflow:auto}
+.empty{display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:var(--rs);background:var(--ok-bg);border:1px solid var(--ok-bd);color:var(--ok);font-weight:500}
+.muted{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}
 </style>
 </head>
 <body>
+<div class="shell">
 <header>
-  <div><h1>dev-loop dashboard</h1><small id="meta">Loading…</small></div>
-  <div style="display:flex;gap:8px;align-items:center">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 36 36" aria-hidden="true">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#34d399"/>
+        </linearGradient>
+      </defs>
+      <rect width="36" height="36" rx="9" fill="#0f172a" stroke="#243046" stroke-width="1.2"/>
+      <path d="M 24.5 11.5 A 9.5 9.5 0 1 0 26.8 21" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linecap="round"/>
+      <path d="M 26.8 21 L 23.8 18.8 L 28.4 18 Z" fill="#34d399"/>
+      <rect x="13.5" y="12.5" width="9" height="11" rx="1.8" fill="#182338" stroke="#64748b" stroke-width="1.2"/>
+      <line x1="15.8" y1="16" x2="20.2" y2="16" stroke="#60a5fa" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="15.8" y1="19.2" x2="18.8" y2="19.2" stroke="#34d399" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    <div style="min-width:0">
+      <h1>dev-loop</h1>
+      <small id="meta" class="meta">Loading snapshot…</small>
+    </div>
+  </div>
+  <div class="controls">
     <select id="projSel" aria-label="Project"></select>
     <button id="refreshBtn" type="button">Refresh</button>
-    <span class="badge">read-only</span>
+    <span class="ro-pill"><span class="dot"></span>read-only</span>
   </div>
 </header>
 <nav id="tabs">
@@ -67,12 +158,17 @@ pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-m
   <button data-tab="context" type="button">Context</button>
 </nav>
 <main id="view"></main>
+</div>
 <script>
 const S={tab:'overview',proj:0,projects:[],overview:null,inbox:null,tasks:null,ps:null,ctx:null};
-function el(t,p,c){const n=document.createElement(t);if(p)for(const[k,v]of Object.entries(p)){if(k==='class')n.className=v;else if(k==='text')n.textContent=v;else if(k==='onclick')n.onclick=v;else n.setAttribute(k,v);}if(c)for(const x of c)if(x!=null)n.append(typeof x==='string'?document.createTextNode(x):x);return n;}
-function card(title,children,wide){return el('section',{class:wide?'card wide':'card'},[el('h2',{text:title}),...(Array.isArray(children)?children:[children])]);}
-function kv(pairs){const g=el('div',{class:'kv'});for(const[k,v]of pairs){g.append(el('span',{class:'muted',text:k}),el('span',{text:v==null?'—':String(v)}));}return g;}
-function table(cols,rows){if(!rows.length)return el('p',{class:'muted',text:'None.'});const t=el('table');t.append(el('thead',{},[el('tr',{},cols.map(c=>el('th',{text:c})))]));const tb=el('tbody');for(const r of rows)tb.append(el('tr',{},r.map(v=>el('td',{text:v==null?'—':String(v)}))));t.append(tb);return el('div',{class:'twrap'},[t]);}
+function el(t,p,c){const n=document.createElement(t);if(p)for(const[k,v]of Object.entries(p)){if(k==='class')n.className=v;else if(k==='text')n.textContent=v;else if(k==='onclick')n.onclick=v;else if(k==='title')n.title=v;else n.setAttribute(k,v);}if(c)for(const x of c)if(x!=null)n.append(typeof x==='string'?document.createTextNode(x):x);return n;}
+function chip(text,tone){return el('span',{class:tone?'chip '+tone:'chip',text:String(text)});}
+function card(title,children,opts){const o=opts||{};const cls=['card'];if(o.wide)cls.push('wide');if(o.accent)cls.push('accent-'+o.accent);const hd=el('div',{class:'chead'},[el('h2',{text:title}),o.right||null]);return el('section',{class:cls.join(' ')},[hd,...(Array.isArray(children)?children:[children])]);}
+function kv(pairs){const g=el('div',{class:'kv'});for(const[k,v]of pairs){g.append(el('span',{class:'k',text:k}),el('div',{class:'v'},[v&&typeof v==='object'&&v.nodeType?v:document.createTextNode(v==null?'—':String(v))]));}return g;}
+function table(cols,rows,opts){const o=opts||{};if(!rows.length)return el('p',{class:'muted',text:'None.'});const t=el('table');t.append(el('thead',{},[el('tr',{},cols.map(c=>el('th',{class:c.num?'num':'',text:typeof c==='string'?c:c.label})))]));const tb=el('tbody');rows.forEach((r,ri)=>{const cells=Array.isArray(r)?r:r.cells;const tr=el('tr',{class:o.onRow?'click':'',onclick:o.onRow?()=>o.onRow(ri):null});cells.forEach((v,ci)=>{const isNum=cols[ci]&&cols[ci].num;const td=el('td',{class:isNum?'num':''});if(v&&typeof v==='object'&&v.nodeType)td.append(v);else td.textContent=v==null?'—':String(v);tr.append(td);});tb.append(tr);});t.append(tb);return el('div',{class:'twrap'},[t]);}
+function setTabBadge(id,val,warn){const b=document.querySelector('#tabs button[data-tab="'+id+'"]');if(!b)return;const old=b.querySelector('.cnt');if(old)old.remove();if(val!=null&&val!==0)b.append(el('span',{class:warn?'cnt warn':'cnt',text:String(val)}));}
+function updateBadges(){const inb=S.inbox;const inbN=inb?['approvals','decisions','blockers','budgets','flags','errors'].reduce((a,k)=>a+(inb[k]||[]).length,0):0;setTabBadge('inbox',inbN,inbN>0);const tk=S.tasks&&!S.tasks.error?Object.values(S.tasks.tasks||{}).filter(v=>v.status==='todo'||v.status==='running').length:0;setTabBadge('tasks',tk,false);setTabBadge('ps',S.ps?(S.ps.rows||[]).length:0,false);}
+function parseLearning(line){if(!line)return null;const parts=line.split('|').map(s=>s.trim()).filter(Boolean);const stats=[],checks=[],timings=[];for(const p of parts){let m;if((m=p.match(/^(\d+)\s+open(?:\s*\(oldest\s+([^)]+)\))?/)))stats.push([m[1],'Open incidents'+(m[2]?' ('+m[2]+')':'')]);else if((m=p.match(/^repeats\s+30\s*d:\s*(\d+)/)))stats.push([m[1],'Repeats (30d)']);else if((m=p.match(/^hook hits\s+30\s*d:\s*(\d+)/)))stats.push([m[1],'Hook hits (30d)']);else if((m=p.match(/^enforced\s+(\d+\/\d+)/)))stats.push([m[1],'Enforced lints']);else if((m=p.match(/^make a check:\s*(.+)/)))checks.push(...m[1].split(',').map(x=>x.trim()).filter(Boolean));else if((m=p.match(/^(\w+)\s+jobs\s+actual\/expected\s+x([0-9.]+)\s*\(n=(\d+)\)/)))timings.push(m[1]+' ×'+m[2]+' (n='+m[3]+')');else stats.push([p,'Note']);}return{stats,checks,timings};}
 async function get(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status+' '+await r.text());return r.json();}
 async function load(force){
   const q=force?'?refresh=1':'';
@@ -80,51 +176,125 @@ async function load(force){
   S.overview=ov;S.inbox=inb;S.ps=ps;S.projects=ov.detect.projects||[];
   const sel=document.getElementById('projSel');sel.replaceChildren();
   if(!S.projects.length)sel.append(el('option',{value:'0',text:'No projects'}));
-  S.projects.forEach((p,i)=>{const o=el('option',{value:String(i),text:p.name+' ('+p.path+')'});if(i===S.proj)o.selected=true;sel.append(o);});
+  S.projects.forEach((p,i)=>{const o=el('option',{value:String(i),text:p.name});o.title=p.path;if(i===S.proj)o.selected=true;sel.append(o);});
   if(S.proj>=S.projects.length)S.proj=0;
   if(S.projects.length){const [tk,cx]=await Promise.all([get('/api/tasks?project='+S.proj),get('/api/context?project='+S.proj)]);S.tasks=tk;S.ctx=cx;}
-  document.getElementById('meta').textContent='Updated '+ov.generated_at+' · '+(ov.ext_enabled?'orchestration-ext':'core-only')+' · autonomy: '+(ov.detect.config.autonomy||'unset');
+  document.getElementById('meta').textContent='Updated '+ov.generated_at.replace('T',' ')+' · '+(ov.ext_enabled?'orchestration-ext':'core only')+' · autonomy: '+(ov.detect.config.autonomy||'unset');
+  updateBadges();
   render();
 }
 function renderOverview(){
-  const d=S.overview.detect,m=d.machine,c=d.config;
-  const g=el('div',{class:'grid'},[
-    card('Configuration',kv([['Config',c.configured?'configured':'unconfigured'],['Autonomy',c.autonomy||'unset (defaults)'],['Modules',c.modules.join(', ')||'core only'],['Extension',c.ext_installed?'installed':'off'],['Staged',c.is_staged_release?'yes':'no']])),
-    card('Machine & Limits',kv([['OS / Python',m.os+' / '+m.python],['CPUs',m.cpus],['RAM free',m.ram_free_gb+' / '+m.ram_total_gb+' GB'],['Slots',JSON.stringify(m.effective_limits.limits)],['Reserve / margin',m.effective_limits.os_reserve_gb+' / '+m.effective_limits.margin_gb+' GB'],['Env overrides',m.env_overrides.join(', ')||'none']])),
-    card('Status Summary',kv([['Active flags',Array.isArray(S.overview.status.flags)?S.overview.status.flags.length:'error'],['Open handoffs',Array.isArray(S.overview.status.handoffs)?S.overview.status.handoffs.length:'error'],['Down agents',Array.isArray(S.overview.status.agents)?S.overview.status.agents.length:'error'],['Resume due',Array.isArray(S.overview.status.resume)?S.overview.status.resume.length:'error'],['Learning',S.overview.status.learning&&S.overview.status.learning.line||S.overview.status.learning&&S.overview.status.learning.error||'—']]),true),
+  const d=S.overview.detect,m=d.machine,c=d.config,st=S.overview.status;
+  const usedRam=m.ram_total_gb?Math.max(0,Math.min(100,Math.round(((m.ram_total_gb-m.ram_free_gb)/m.ram_total_gb)*100))):0;
+  const ramTone=usedRam>=85?'err':usedRam>=70?'warn':'';
+  const openTotal=d.projects.reduce((a,p)=>a+(p.open_tasks||0),0);
+  const orchTotal=d.projects.filter(p=>p.in_orchestration).length;
+  const flagsN=Array.isArray(st.flags)?st.flags.length:0;
+  const hoN=Array.isArray(st.handoffs)?st.handoffs.length:0;
+  const downN=Array.isArray(st.agents)?st.agents.length:0;
+  const resumeN=Array.isArray(st.resume)?st.resume.length:0;
+  const kpis=el('div',{class:'kpis'},[
+    el('div',{class:'kpi'},[el('span',{class:'kpi-label',text:'RAM free'}),el('span',{class:'kpi-val',text:m.ram_free_gb+' GB'}),el('span',{class:'kpi-sub',text:'of '+m.ram_total_gb+' GB · '+usedRam+'% used'}),el('div',{class:'bar'+(ramTone?' '+ramTone:'')},[el('i',{style:'width:'+usedRam+'%'})])]),
+    el('div',{class:'kpi'},[el('span',{class:'kpi-label',text:'Open tasks'}),el('span',{class:'kpi-val',text:String(openTotal)}),el('span',{class:'kpi-sub',text:'across '+d.projects.length+' project'+(d.projects.length===1?'':'s')})]),
+    el('div',{class:'kpi'},[el('span',{class:'kpi-label',text:'Attention'}),el('span',{class:'kpi-val'+(flagsN+hoN+downN?' warn':' ok'),text:String(flagsN+hoN+downN)}),el('span',{class:'kpi-sub',text:flagsN+' flags · '+hoN+' handoffs · '+downN+' down'})]),
+    el('div',{class:'kpi'},[el('span',{class:'kpi-label',text:'Projects'}),el('span',{class:'kpi-val',text:String(d.projects.length)}),el('span',{class:'kpi-sub',text:orchTotal+' opted into ext · '+resumeN+' idle due'})]),
   ]);
-  const projs=card('Projects ('+d.projects.length+')',table(['Name','Path','Tasks','Orch','Open','Live Claims'],d.projects.map(p=>[p.name,p.path,p.has_tasks?'yes':'no',p.in_orchestration?'yes':'no',p.open_tasks,p.live_claims.length])));
-  return [g,projs];
+  const modChips=c.modules.length?el('div',{class:'chips'},c.modules.map(x=>chip(x,'acc'))):chip('core only');
+  const lim=m.effective_limits.limits||{};
+  const slotChips=el('div',{class:'chips'},Object.entries(lim).map(([k,v])=>chip(k+': '+v,'acc')));
+  const g=el('div',{class:'grid'},[
+    card('Configuration',kv([
+      ['Status',chip(c.configured?'configured':'unconfigured',c.configured?'ok':'warn')],
+      ['Autonomy',chip(c.autonomy||'unset (defaults)',c.autonomy?'acc':'')],
+      ['Modules',modChips],
+      ['Extension',chip(c.ext_installed?'installed':'off',c.ext_installed?'ok':'')],
+      ['Staged',chip(c.is_staged_release?'yes':'no',c.is_staged_release?'acc':'')],
+    ])),
+    card('Machine & Limits',kv([
+      ['Platform',m.os+' · Python '+m.python+' · '+m.cpus+' CPUs'],
+      ['Slots',slotChips],
+      ['RAM reserve',m.effective_limits.os_reserve_gb+' GB (margin '+m.effective_limits.margin_gb+' GB)'],
+      ['Env overrides',m.env_overrides.length?el('div',{class:'chips'},m.env_overrides.map(x=>chip(x,'warn'))):chip('none','ok')],
+      ['Queue',m.active_slots+' active · '+m.queued_jobs+' queued'],
+    ])),
+  ]);
+  const lp=st.learning&&st.learning.line?parseLearning(st.learning.line):null;
+  const learnKids=[];
+  if(lp){
+    learnKids.push(el('div',{class:'lmetrics'},lp.stats.map(([v,lbl])=>el('div',{class:'lstat'},[el('b',{text:v}),el('span',{text:lbl})]))));
+    if(lp.checks.length)learnKids.push(el('div',{class:'lgroup'},[el('span',{class:'lgroup-t',text:'Suggested checks ('+lp.checks.length+')'}),el('div',{class:'chips'},lp.checks.map(x=>chip(x,'warn')))]));
+    if(lp.timings.length)learnKids.push(el('div',{class:'lgroup'},[el('span',{class:'lgroup-t',text:'Job runtime actual / expected'}),el('div',{class:'chips'},lp.timings.map(x=>chip(x,'acc')))]));
+  } else {
+    learnKids.push(el('p',{class:'muted',text:st.learning&&st.learning.error||'No learning summary.'}));
+  }
+  const learnCard=card('Learning & Calibration',learnKids,{wide:true});
+  const projs=card('Projects',table(
+    ['Project',{label:'Tasks',num:false},{label:'Ext',num:false},{label:'Open',num:true},{label:'Claims',num:true}],
+    d.projects.map(p=>[
+      el('div',{},[el('span',{class:'pname',text:p.name}),el('span',{class:'ppath',text:p.path})]),
+      chip(p.has_tasks?'yes':'no',p.has_tasks?'ok':''),
+      chip(p.in_orchestration?'on':'off',p.in_orchestration?'acc':''),
+      String(p.open_tasks||0),
+      String((p.live_claims||[]).length),
+    ]),
+    {onRow:async idx=>{S.proj=idx;document.getElementById('projSel').value=String(idx);S.tab='tasks';for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('active',b.dataset.tab==='tasks');try{const[tk,cx]=await Promise.all([get('/api/tasks?project='+idx),get('/api/context?project='+idx)]);S.tasks=tk;S.ctx=cx;updateBadges();render();}catch(err){document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message})));}}}
+  ),{wide:true,right:el('span',{class:'muted',text:'click a row for tasks'})});
+  return [kpis,g,learnCard,projs];
 }
 function renderInbox(){
-  const inb=S.inbox,out=[card('Scope',el('p',{class:'muted',text:inb.scope}))];
+  const inb=S.inbox,out=[];
+  const accents={approvals:'blue',decisions:'purp',blockers:'err',budgets:'warn',flags:'sky',errors:'err'};
+  const labels={approvals:'Approvals',decisions:'Decisions',blockers:'Blockers',budgets:'Budgets',flags:'Active Flags',errors:'Source Errors'};
   for(const k of ['approvals','decisions','blockers','budgets','flags','errors']){
     const rows=inb[k]||[];
-    if(rows.length)out.push(card(k+' ('+rows.length+')',table(['Kind','Source','Detail'],rows.map(x=>[x.kind,x.source,x.text]))));
+    if(rows.length)out.push(card(labels[k],table(['Kind','Source','Detail'],rows.map(x=>[chip(x.kind,accents[k]==='blue'?'acc':accents[k]),x.source,x.text])),{accent:accents[k],right:chip(rows.length,accents[k]==='blue'?'acc':accents[k])}));
   }
-  if(out.length===1)out.push(card('Inbox',el('p',{class:'ok',text:'All clear.'})));
+  if(!out.length)out.push(card('Inbox',el('div',{class:'empty'},[el('span',{class:'dot'}),el('span',{text:'All clear — no open approvals, decisions, blockers, or alerts.'})]),{right:chip(inb.scope)}));
+  else out.unshift(el('div',{class:'chips'},[chip('Scope: '+inb.scope,'acc')]));
   return out;
 }
 function renderTasks(){
   if(!S.tasks)return [card('Tasks',el('p',{class:'muted',text:'No project selected.'}))];
-  if(S.tasks.error)return [card('Tasks',el('p',{class:'err',text:S.tasks.error}))];
+  if(S.tasks.error)return [card('Tasks',el('p',{class:'err',text:S.tasks.error}),{accent:'err'})];
   const t=S.tasks;
-  const rows=Object.entries(t.tasks||{}).map(([id,v])=>[id,v.status,v.owner||'agent',(v.deps||[]).join(', ')||'—',v.claim?v.claim.agent:'—',v.what||'']);
+  const tone=s=>s==='done'?'ok':s==='running'?'acc':s==='dropped'?'warn':'';
+  const rows=Object.entries(t.tasks||{}).map(([id,v])=>[
+    el('span',{class:'pname',text:id}),
+    chip(v.status||'todo',tone(v.status)),
+    v.owner||'agent',
+    (v.deps||[]).length?el('div',{class:'chips'},v.deps.map(d=>chip(d))):el('span',{class:'muted',text:'—'}),
+    v.claim?chip(v.claim.agent,'purp'):el('span',{class:'muted',text:'—'}),
+    v.what||'',
+  ]);
+  const wavesEl=(t.waves||[]).length?el('div',{class:'chips'},t.waves.map((w,i)=>chip('W'+(i+1)+': '+w.join(', '),'acc'))):chip('none');
+  const clashEl=(t.clashes||[]).length?el('div',{class:'chips'},t.clashes.map(c=>chip(c.resource+': '+c.tasks.join(', '),'warn'))):chip('none','ok');
+  const probEl=(t.problems||[]).length?el('div',{class:'chips'},t.problems.map(p=>chip(p,'err'))):chip('clean','ok');
   return [
-    card('Plan ('+t.project+')',kv([['Ready',t.ready.join(', ')||'none'],['Waves',(t.waves||[]).map((w,i)=>'W'+(i+1)+': '+w.join(', ')).join(' | ')||'none'],['Clashes',(t.clashes||[]).map(c=>c.resource+': '+c.tasks.join(', ')).join(' | ')||'none'],['Problems',(t.problems||[]).join('; ')||'none']])),
-    card('Tasks ('+rows.length+')',table(['ID','Status','Owner','Deps','Claim','Description'],rows)),
+    card('Plan',kv([
+      ['Project',el('span',{class:'ppath',text:t.project})],
+      ['Ready',t.ready.length?el('div',{class:'chips'},t.ready.map(r=>chip(r,'ok'))):chip('none')],
+      ['Waves',wavesEl],
+      ['Clashes',clashEl],
+      ['Checks',probEl],
+    ])),
+    card('Tasks',table(['ID','Status','Owner','Deps','Claim','Description'],rows),{right:chip(rows.length+' total')}),
   ];
 }
 function renderPs(){
-  const rows=(S.ps.rows||[]).map(r=>[r.kind,r.id,r.project,r.state,r.detail]);
-  return [card('Running & Registered ('+S.ps.scope+')',table(['Kind','ID','Project','State','Detail'],rows))];
+  const tone=s=>/error|down|expired/i.test(s)?'err':/overdue|waiting|paused/i.test(s)?'warn':/service|running|alive/i.test(s)?'ok':'';
+  const rows=(S.ps.rows||[]).map(r=>[chip(r.kind,'acc'),r.id,r.project||'—',chip(r.state,tone(r.state)),r.detail||'']);
+  return [card('Running & Registered',table(['Kind','ID','Project','State','Detail'],rows),{right:chip(S.ps.scope)})];
 }
 function renderContext(){
   if(!S.ctx)return [card('Context',el('p',{class:'muted',text:'No project selected.'}))];
+  const owners=S.ctx.owner_lines||[];
   return [
-    card('Handoff ('+S.ctx.project+')',el('div',{},[el('small',{class:'muted',text:'Age: '+(S.ctx.handoff_age||'absent')+' · Owner lines: '+(S.ctx.owner_lines||[]).length}),el('pre',{text:S.ctx.handoff_preview||'No handoff.md'})])),
-    card('Recent context.md lines',el('pre',{text:(S.ctx.context_tail||[]).join('\n')||'No context.md'})),
-    card('Recent decisions.md rows',el('pre',{text:(S.ctx.decisions_tail||[]).join('\n')||'No decisions.md'})),
+    card('Handoff',el('div',{},[
+      el('div',{class:'chips',style:'margin-bottom:6px'},[chip('age: '+(S.ctx.handoff_age||'absent')),chip('owner lines: '+owners.length,owners.length?'warn':'ok')]),
+      el('pre',{text:S.ctx.handoff_preview||'No handoff.md'}),
+    ]),{right:el('span',{class:'ppath',text:S.ctx.project})}),
+    card('Recent context.md',el('pre',{text:(S.ctx.context_tail||[]).join('\n')||'No context.md'})),
+    card('Recent decisions.md',el('pre',{text:(S.ctx.decisions_tail||[]).join('\n')||'No decisions.md'})),
   ];
 }
 function render(){
@@ -132,10 +302,10 @@ function render(){
   const nodes=S.tab==='overview'?renderOverview():S.tab==='inbox'?renderInbox():S.tab==='tasks'?renderTasks():S.tab==='ps'?renderPs():renderContext();
   for(const n of nodes)v.append(n);
 }
-document.getElementById('tabs').onclick=e=>{if(e.target.dataset.tab){S.tab=e.target.dataset.tab;for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('active',b===e.target);render();}};
-document.getElementById('projSel').onchange=async e=>{try{S.proj=Number(e.target.value)||0;if(S.projects.length){const[tk,cx]=await Promise.all([get('/api/tasks?project='+S.proj),get('/api/context?project='+S.proj)]);S.tasks=tk;S.ctx=cx;}render();}catch(err){document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message})));}};
-document.getElementById('refreshBtn').onclick=()=>load(true).catch(err=>{document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message})));});
-load(false).catch(err=>{document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message})));});
+document.getElementById('tabs').onclick=e=>{const btn=e.target.closest('button[data-tab]');if(btn){S.tab=btn.dataset.tab;for(const b of document.querySelectorAll('#tabs button'))b.classList.toggle('active',b===btn);render();}};
+document.getElementById('projSel').onchange=async e=>{try{S.proj=Number(e.target.value)||0;if(S.projects.length){const[tk,cx]=await Promise.all([get('/api/tasks?project='+S.proj),get('/api/context?project='+S.proj)]);S.tasks=tk;S.ctx=cx;}updateBadges();render();}catch(err){document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message}),{accent:'err'}));}};
+document.getElementById('refreshBtn').onclick=()=>load(true).catch(err=>{document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message}),{accent:'err'}));});
+load(false).catch(err=>{document.getElementById('view').replaceChildren(card('Error',el('p',{class:'err',text:err.message}),{accent:'err'}));});
 </script>
 </body>
 </html>
