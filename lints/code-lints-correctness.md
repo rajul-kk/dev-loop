@@ -21,3 +21,4 @@ Check how code parses inputs, preserves identity, updates shared records and tes
 - **L180 Update attempt fields as a unit.** Preserve the original identity and start time on renewal and replace all attempt-specific fields on retry so records cannot mix executions. Example: clear the old finish time when assigning a fresh attempt ID.
 - **L184 Isolate test logs from live state.** Redirect shared log destinations for every test so fake events never trigger real automation. Example: use a per-test temporary directory for job and learning records.
   Enforced by `tools/conftest.py` (`_private_logs`).
+- **L195 Test an embeddable page inside its frame.** Load it in a sandboxed `srcdoc` frame behind a stand-in host and click every link, because relative and `#` links resolve against the host's address there and leave the page. Example: keep the current view in memory when framed, and confirm a menu click still shows the page's own heading.
