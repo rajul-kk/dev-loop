@@ -9,7 +9,7 @@ CLI: python devloop.py status [--tasks <tasks.json>] [--json]
                      | quality REPO REF PROFILE OUTPUT  (advisory comparison of trusted pytest snapshots: quality.py)
                      | <taskgraph verb> [args]   (plan, next, claim, done, ...; on the tasks.json above the cwd)
                      | <tool> [args]             (tools: agents, handoffs, services, install, skills, sessions, events, learn, slots, queue,
-                                                  launch, receipts, brief, onboard, detect, dashboard)
+                                                  launch, receipts, brief, onboard, detect, dashboard, mcp)
 """
 import importlib
 import os
@@ -24,7 +24,7 @@ import stackconfig
 TOOLS = {name: name for name in ("quality", "flags", "agents", "handoffs", "services", "install", "learn", "slots", "launch",
                                  "receipts", "brief", "onboard", "dashboard")}
 EXT_TOOLS = ("inbox", "ps", "usage", "releases")  # the orchestration-ext extension; releases is machine-wide
-TOOLS.update(skills="skillcheck", sessions="resume", events="eventlog", queue="dispatch")
+TOOLS.update(skills="skillcheck", sessions="resume", events="eventlog", queue="dispatch", mcp="mcp_server")
 TASK_VERBS = {"next", "blocked", "check", "claims", "plan", "claim", "renew", "release", "done", "drop", "start",
               "ambitions", "ambition", "retire", "serve", "goals"}
 

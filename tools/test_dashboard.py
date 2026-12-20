@@ -1,4 +1,4 @@
-"""Tests for the read-only dashboard server (dashboard.py)."""
+"""Tests for the read-only dashboard server (dashboard.py) and the MCP server that shows the same page (mcp_server.py)."""
 import json
 import threading
 import urllib.error
@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import dashboard
 import learn
 import loop
+import mcp_server
 import pytest
 import stackconfig
 
@@ -133,3 +134,25 @@ def test_dashboard_malformed_tasks_is_an_error_on_that_project(tmp_path):
     (tmp_path / "tasks.json").write_text("{not json", encoding="utf-8")
     view = dashboard.project_view(tmp_path)
     assert "error" in view and view["tasks"] == {}
+
+
+def test_mcp_server_shows_the_page_and_tells_the_model_little(graph):
+    ask = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+           {"method": "notifications/initialized"},
+           {"id": 2, "method": "tools/list"},
+           {"id": 3, "method": "tools/call", "params": {"name": "devloop_dashboard", "arguments": {}}},
+           {"id": 4, "method": "resources/read", "params": {"uri": mcp_server.URI}},
+           {"id": 5, "method": "resources/read", "params": {"uri": "file:///etc/passwd"}},
+           {"id": 6, "method": "tools/call", "params": {"name": "other"}}]
+    out = []
+    mcp_server.serve(dashboard.State(str(graph)), ["not json\n", "\n", *(json.dumps(m) + "\n" for m in ask)], out.append)
+    assert out[0]["error"]["code"] == -32700
+    got = {m["id"]: m for m in out[1:]}
+    assert sorted(got) == [1, 2, 3, 4, 5, 6]
+    assert got[1]["result"]["protocolVersion"] == "2025-11-25"
+    assert got[2]["result"]["tools"][0]["_meta"]["ui"]["resourceUri"] == mcp_server.URI
+    text = got[3]["result"]["content"][0]["text"]
+    assert "proj: needs the user: a; running: c; ready: d" in text and len(text) < 500
+    page = got[4]["result"]["contents"][0]
+    assert page["mimeType"] == mcp_server.MIME and 'id="boot">{' in page["text"]
+    assert "error" in got[5] and "error" in got[6]
