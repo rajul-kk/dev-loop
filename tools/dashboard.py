@@ -299,17 +299,17 @@ class State:
     def inbox(self, graphs):
         if stackconfig.ext_tools() and stackconfig.CFG["orchestration"]:
             import inbox as ext_inbox
-            return ext_inbox.structured()
+            return ext_inbox.structured(graphs=graphs)
         _, buckets, _ = loop.core_inbox_items(graphs)
         extra = loop.core_blockers(graphs)
         return {"decisions": buckets["decisions"], "blockers": buckets["blockers"] + extra["blockers"], "budgets": [],
                 "flags": extra["flags"], "errors": buckets["errors"] + extra["errors"]}
 
-    def ps(self):
+    def ps(self, graphs=None):
         now = datetime.now()
         if stackconfig.ext_tools() and stackconfig.CFG["orchestration"]:
             import ps as ext_ps
-            return [dict(zip(("kind", "id", "project", "state", "detail"), r)) for r in ext_ps.rows(now)]
+            return [dict(zip(("kind", "id", "project", "state", "detail"), r)) for r in ext_ps.rows(now, graphs)]
         return _core_ps_rows(now)
 
     def snapshot(self, refresh=False):
@@ -320,7 +320,7 @@ class State:
         ratios = {c: m for c, (_, m) in (slow["learning"] or {}).get("timing", {}).items()}
         claimed = {t["claim"]["agent"].split(":")[-1][:8] for p in projects for t in p["tasks"].values() if t["claim"]}
         t3 = slow["t3"] or {}
-        snap = {**slow, "errors": errors, "projects": projects, "inbox": self.inbox(graphs), "ps": self.ps(),
+        snap = {**slow, "errors": errors, "projects": projects, "inbox": self.inbox(graphs), "ps": self.ps(graphs),
                 "timeline": _guarded(errors, "timeline", lambda: timeline(
                     self.events(), slots.holders(slots.ROOT, prune=False), now, ratios), []),
                 "quiet": _guarded(errors, "flags", lambda: flags.get("quiet") is not None, False),
