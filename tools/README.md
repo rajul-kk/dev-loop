@@ -222,7 +222,9 @@ A receipt is an event-log line with `job: "receipt"`, `event: <step>`, `repo` an
 path needs `review` and `untangle` receipts (any content) and a `last-review` receipt for the exact blob being
 queued, so an edit after the last review is unreceipted; a skip counts for its step. A step the owner's loop turns
 off (`stackconfig.loop_steps`: `review: off`, `untangle: false`, `last_review: false`) needs no receipt. The commit
-queue warns on gaps.
+queue warns on gaps. An `untangle` receipt (not a skip) also carries `graph: {before, after}`, the
+`codegraph.counts` of the repo's Python files at `HEAD` and in the working tree (tracked and new), or
+`graph: {error}` when there is no commit to compare with.
 
 ## memlint.py
 
@@ -302,7 +304,9 @@ imports and eager cycles separately. Edges carry a phase (eager, deferred inside
 `TYPE_CHECKING`) and spelling (bare, package or relative). Explicit roots index targets beyond the scanned paths;
 plain scripts also look beside themselves. See `errors` for ambiguous roots or parse problems and `unresolved`
 for unknown imports. Static imports are estimates: dynamic imports, package side effects and runtime path edits
-are outside the model. Each invocation reads the current files.
+are outside the model. Each invocation reads the current files. `counts(repo, ref=None)` gives the number of files,
+imports and each kind of link for a commit or the working tree, resolving imports the default way (packages, and
+scripts beside each other); pass `--roots` to the CLI to see links between script folders.
 
 ## quality.py
 
@@ -409,7 +413,9 @@ adds a second row.
 
 The snapshot also carries each project's waves, stuck tasks and loose ends (`upkeep`), the last 24 hours of jobs from
 the event log and slot holders (a holder past its expected minutes, stretched by its class's measured ratio but never
-shrunk, is overdue), the learning numbers with eight weekly counts, the T3 Code threads behind claims (read from
+shrunk, is overdue), the learning numbers with eight weekly counts, each git project's `code` (its `codegraph.counts`, scanned in the
+background and again only when its commit or Python files change, and its last five untangle receipts' counts; `--once` leaves it out),
+the T3 Code threads behind claims (read from
 T3's own database, read-only; anything unexpected there gives none) and `alerts`, the ids the page turns into desktop
 notifications while it is open. The page remembers the ids it has shown in `localStorage`, so it alerts only on new
 ones, and shows none while `quiet` is set.

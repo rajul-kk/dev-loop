@@ -9,7 +9,9 @@ that removes hidden and needless links can stand in). In this loop:
   calls), logged with the gate id, before the gate's commits.
 - The "Ask" step (Comments / Tests) is asked once per repo and the answer kept in the repo's decision log
   (`docs/untangle-log.md`, untracked); LOCAL records the answers so far. Don't re-ask each iteration.
-- Evidence: `python <tools>/codegraph.py <repo> --paths ...` at the start and end; `/ponytail-debt` lists
+- Evidence: the untangle receipt records the code-graph counts for the last commit and for the change (cycles at
+  startup, all cycles, hidden, needless and volatile links); a rise in cycles or hidden links is fixed or explained in
+  the report. `python <tools>/codegraph.py <repo> --paths ...` gives the detail; `/ponytail-debt` lists
   `shortcut:` comments (each fixed or logged) and `/ponytail-audit` covers a whole-gate pass.
 - Behaviour unchanged at the end: tests plus a before/after run on real data (outputs by sha256).
 - Remove implicit state machines (mode flags, required call orders, module-level mutable state), tangled functions
