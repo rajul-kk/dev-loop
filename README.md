@@ -6,7 +6,7 @@
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Zero runtime dependencies" src="https://img.shields.io/badge/dependencies-stdlib%20only-0EA5E9?style=flat-square">
   <img alt="Preview-first setup" src="https://img.shields.io/badge/setup-preview--first-10B981?style=flat-square">
-  <img alt="Local read-only dashboard" src="https://img.shields.io/badge/dashboard-127.0.0.1%20read--only-8B5CF6?style=flat-square">
+  <img alt="Local dashboard" src="https://img.shields.io/badge/dashboard-127.0.0.1%20only-8B5CF6?style=flat-square">
   <a href="LICENSE"><img alt="MIT Licence" src="https://img.shields.io/badge/licence-MIT-64748B?style=flat-square"></a>
 </p>
 
@@ -35,7 +35,7 @@ Instead of relying on a long chat history that eventually gets summarized or for
 |---|---|
 | Starting fresh tomorrow without re-explaining everything | Saves progress, open questions, and next steps in plain text files inside the project folder. |
 | Running two or more assistant sessions on one repo | A shared `tasks.json` tracks dependencies and temporary 4-hour claims so two sessions do not edit the same task at once. |
-| Inspecting everything without opening a chat | Open a read-only local dashboard in your browser, in its own app window, or inside a T3 Code thread. A terminal status works too. |
+| Inspecting everything without opening a chat | Open a local dashboard in your browser, in its own app window, or inside a T3 Code thread: answer open questions, see why each task waits, the plan in waves, the last day's jobs and whether the agents' lessons are working, with desktop alerts you can turn off. A terminal status works too. |
 | Setting it up without reading every config key | Run automatic environment detection (`detect`) or a step-by-step terminal wizard (`onboard --wizard`) that previews changes before writing anything. |
 | Keeping parallel jobs from running out of memory | Optional `jobs` tools queue heavy commands behind shared RAM limits and record each run's actual peak memory. |
 | Seeing every blocker and approval in one place | Optional `orchestration-ext` tools collect open questions, ready user tasks, expired reviews, and budget warnings across opted-in projects. |
@@ -83,13 +83,15 @@ From this repository, point the tools at any folder containing a `tasks.json`:
 ```bash
 python tools/devloop.py status --tasks /path/to/project/tasks.json
 python tools/taskgraph.py /path/to/project/tasks.json plan
-python tools/devloop.py dashboard             # read-only web UI at http://127.0.0.1:8765/
+python tools/devloop.py dashboard             # web UI at http://127.0.0.1:8765/
 python tools/devloop.py dashboard --once      # one JSON snapshot to stdout, no server
 ```
 
-The first view lists what needs you, what is running and how far each project is. Open a project for its tasks, goals, handoff, log and decisions. The page updates by itself every 5 seconds.
+The first view lists what needs you, what is running, how far each project is and the loose ends in the records. Type an answer under an open question and it becomes a row in that project's `decisions.md`, and the question leaves `handoff.md`. Open a project for its tasks (each says why it is not moving, and links to the T3 Code thread that holds it), its plan in waves, goals, handoff, log and decisions; a task's "Show its record" lists the commits, recent events, decisions and log lines that name it. The Machine view adds the last 24 hours of jobs, with any that failed or ran past their expected end, and a weekly chart of mistakes found, repeated and turned into lessons. The page updates by itself every 5 seconds.
 
-The dashboard binds only to `127.0.0.1`, accepts only read-only requests (`GET` / `HEAD`), never reads or prints secret values from your config, and avoids modifying logs or learning files.
+Desktop alerts announce new questions, tasks waiting for you, failed or late jobs and gate results, while the page is open somewhere (a page in a background tab checks once a minute). "Alerts on" at the bottom of the page turns every dev-loop alert off with one click, including the extension's `notify` digest, and back on with another; "Allow desktop alerts" beside it asks the browser to show them. From a terminal: `python tools/flags.py set quiet "<why>"` and `python tools/flags.py clear quiet`.
+
+The dashboard binds only to `127.0.0.1`, never reads or prints secret values from your config, and its reads never modify logs or learning files. It changes records in two ways only, both from its own page: an answer to an open question, and the alerts switch. Those requests must carry the page's own origin and a token that changes each time the server starts, so another web page cannot send them.
 
 ### Installing the dashboard as an app
 
@@ -103,7 +105,7 @@ The dashboard binds only to `127.0.0.1`, accepts only read-only requests (`GET` 
 
 | What you get | How |
 |---|---|
-| The dashboard inside a chat, when you ask for it | Add an MCP server named `devloop` with command `python` and the absolute path to `tools/mcp_server.py` as its argument, then start a new thread and say "show the devloop dashboard". It has one read-only tool. Buttons on a task send a message to the thread. |
+| The dashboard inside a chat, when you ask for it | Add an MCP server named `devloop` with command `python` and the absolute path to `tools/mcp_server.py` as its argument, then start a new thread and say "show the devloop dashboard". It has one read-only tool. Buttons on a task, and an answer typed under a question, send a message to the thread for the agent to act on. |
 | The live page in the preview panel | Open this repository as a project and import the `Dashboard` action from `t3.json`. For another project, add an action that runs the same command with the absolute path to `devloop.py`. |
 
 Other MCP clients can use the same server. Those without MCP Apps support show a short text summary instead of the page.
@@ -206,7 +208,7 @@ All tools run through `python tools/devloop.py`:
 | `devloop.py status [--tasks <file>] [--json]` | Show flags, ready/running tasks, jobs, RAM/disk, services, handoffs, memory/skill checks, and learning summary. |
 | `devloop.py detect [--roots DIR ...] [--json]` | Read-only scan of config, machine resources, installed tools, projects, and active sessions. |
 | `devloop.py onboard [--wizard \| status \| preset \| limits \| enroll-agent \| enroll-project \| rollback]` | Preview-first setup and configuration management. |
-| `devloop.py dashboard [--port 8765] [--no-open \| --app \| --once \| --shortcut]` | Start the read-only local web UI (`127.0.0.1`), open it as an app window, print one JSON snapshot, or add a Start menu entry. |
+| `devloop.py dashboard [--port 8765] [--no-open \| --app \| --once \| --shortcut]` | Start the local web UI (`127.0.0.1`), open it as an app window, print one JSON snapshot, or add a Start menu entry. |
 | `devloop.py plan \| next \| claim \| renew \| release \| done` | Task-graph operations on the nearest `tasks.json` above the current directory. |
 | `devloop.py pause \| unpause \| flags` | Owner-only standing flags with scope and optional expiry. |
 | `devloop.py agents \| handoffs \| services \| tick \| brief \| receipts \| learn \| slots \| queue \| launch` | Direct access to each core helper tool. |

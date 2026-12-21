@@ -32,9 +32,11 @@ question goes in `handoff.md` and I work another task. `away` has no agent scope
 ## Inbox
 
 Put each open owner question on its own `Owner: ` line in the project handoff and remove it when answered.
-`devloop.py inbox` reads those questions, ready student tasks, expired handoffs and budget alerts across the
+`devloop.py inbox` reads those questions, ready owner tasks (`owner` other than `agent`), expired handoffs and budget alerts across the
 opted-in projects. Only the scheduled tick sends a digest, and only if the owner configured `notify` (quiet hours,
-retries and dedupe: `notified.json`; `tools/README.md` here, inbox.py).
+retries and dedupe: `notified.json`; `tools/README.md` here, inbox.py). The `quiet` flag (the dashboard's alerts
+switch) stops the digest too, without a backlog when cleared. The owner may also answer a question in the dashboard,
+which records the decision and removes the line.
 
 ## Usage and budgets
 

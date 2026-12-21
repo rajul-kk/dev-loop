@@ -35,7 +35,7 @@ the behaviour.
 | `pack.py`, `hook.sh` | the plugin manifests, written from the skill tree; the plugin hooks' Python launcher |
 | `stackconfig.py` | per-machine settings over portable defaults |
 | `onboard.py` | environment detection, autonomy presets, enrollment, resource/budget planning, terminal wizard and rollback |
-| `dashboard.py`, `dashboard_page.py` | local read-only web dashboard (`127.0.0.1`): what needs the owner, running work, each project's tasks and notes, the machine |
+| `dashboard.py`, `dashboard_page.py` | local web dashboard (`127.0.0.1`): what needs the owner (with answers to open questions), running work, each project's tasks, plan and notes, the machine, job timeline, learning trend and desktop alerts |
 | `mcp_server.py` | MCP server whose one tool shows that dashboard inside a chat |
 | `stalelock.py`, `container_done.py` | helpers |
 
@@ -160,6 +160,7 @@ its own).
 | Flag | Read by | Effect |
 |---|---|---|
 | `pause` (`devloop.py pause`) | `hooks.py stop`, `resume.py run`, `agents.py for`, `handoffs.py send`, `ps.py`, the status block | sessions in its scope may stop, none is resumed; a registry agent paused by name or by a pause of `all` gets no new handoff and `for <role>` skips it (a project pause leaves agents alone); running and queued jobs are not touched |
+| `quiet` (the dashboard's alerts switch, or `flags.py set quiet`) | `dashboard.py`, `inbox.notify` (extension) | no desktop alert and no `notify` digest; what arrives meanwhile is marked as sent, so clearing it sends no backlog |
 | `away` (`devloop.py away`, `back`; extension) | `flags.py can <power>`, the status block | only in a project opted in to `orchestration-ext`; the owner is away: in its scope an agent may take the owner decisions named in `away_powers` in `~/.devstack.json` (empty by default, so none), tagging each `decisions.md` row with the line `can` prints; any other owner question goes in `handoff.md` and the agent works on |
 
 ## agents.py
@@ -382,17 +383,32 @@ made since apply). Default `autonomy` (`""`) and `resources` (`{}`) are omitted 
 compatibility. Running `onboard` in a terminal (or `--wizard`) opens the stdlib prompt wizard, defaulting to No.
 
 `dashboard.py` (`devloop.py dashboard [--port 8765] [--tasks <tasks.json>] [--no-open | --app | --once | --shortcut]`)
-serves a read-only single-file page bound strictly to `127.0.0.1` (`GET`/`HEAD` only, other `Host` names refused, strict
-CSP, `nosniff`, no `innerHTML`, notes only for listed project paths, no secret values or claim tokens). It calls
+serves a single-file page bound strictly to `127.0.0.1` (other `Host` names refused, strict CSP, `nosniff`, no
+`innerHTML`, notes and trails only for listed project paths, no secret values or claim tokens). It calls
 `loop.status(..., scan=False)` so reads never write to `learning.jsonl`, and falls back to core-only inbox and `ps` views
-when `orchestration-ext` is off.
+when `orchestration-ext` is off. Its only writes are the two `POST` routes below; each needs `Origin` equal to the page's
+own, the `X-Devloop-Token` the server put in that page (new at each start) and a JSON body, so another site's page
+cannot send one. An answer takes the project's task lock, appends a `decisions.md` row (creating the file if needed),
+then removes the matching `Owner: ` line from `handoff.md`. Agent sessions write those files without that lock, so a
+session rewriting `handoff.md` from an older read at the same moment can bring the question back; answering it again
+adds a second row.
 
 | Route | Returns |
 |---|---|
 | `/` | the page with the snapshot already inside, so the first paint needs no second request |
 | `/api/snapshot` | everything but the notes; `304` when nothing changed, `?refresh=1` also rereads the machine facts |
 | `/api/notes?project=<path>` | `handoff.md` and the ends of `context.md` and `decisions.md` |
+| `/api/trail?project=<path>&task=<id>` | the events in the last megabyte of the event log, the `decisions.md` and `context.md` lines and the git commits that name a task |
 | `/manifest.webmanifest`, `/icon.svg` | what a browser needs to install the page as an app |
+| `POST /api/answer` `{project, question, answer}` | the new decision id; `409` once the question is gone, `503` while the task lock is held |
+| `POST /api/quiet` `{on}` | sets or clears the `quiet` flag |
+
+The snapshot also carries each project's waves, stuck tasks and loose ends (`upkeep`), the last 24 hours of jobs from
+the event log and slot holders (a holder past its expected minutes, stretched by its class's measured ratio but never
+shrunk, is overdue), the learning numbers with eight weekly counts, the T3 Code threads behind claims (read from
+T3's own database, read-only; anything unexpected there gives none) and `alerts`, the ids the page turns into desktop
+notifications while it is open. The page remembers the ids it has shown in `localStorage`, so it alerts only on new
+ones, and shows none while `quiet` is set.
 
 Task files are read on every request. Finding projects and reading machine facts is slower, so that part is kept for 30
 seconds and then renewed in the background; past two minutes a request waits for a new copy. The page and icon live in
@@ -400,7 +416,8 @@ seconds and then renewed in the background; past two minutes a request waits for
 
 `mcp_server.py` speaks MCP over stdio. Its tool `devloop_dashboard` returns a summary of a few lines for the model and
 points to the resource `ui://devloop/dashboard`, the same page, for clients that support MCP Apps. Inside a frame the page
-takes its data, theme and refreshes from the host, and leaves out the notes tabs.
+takes its data, theme and refreshes from the host, and leaves out the notes tabs, trails and alerts. It has no token, so
+an answer typed there goes to the thread as a message instead of to the records.
 
 ## stackconfig.py and stalelock.py
 
