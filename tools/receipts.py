@@ -5,11 +5,13 @@ CLI (repo root): python receipts.py <review|untangle|last-review> <path> [...]
 """
 import subprocess
 import sys
+import tarfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import codegraph  # noqa: E402
 import eventlog  # noqa: E402
 import stackconfig  # noqa: E402
 
@@ -23,12 +25,24 @@ def blob(repo, path):
                           check=True).stdout.strip()
 
 
+def graph(repo):
+    """Code-graph counts at HEAD and in the working tree, the untangle pass's evidence; why not, if they can't be had."""
+    try:
+        return {"before": codegraph.counts(repo, "HEAD"), "after": codegraph.counts(repo)}
+    except (OSError, subprocess.CalledProcessError, tarfile.TarError) as exc:
+        why = getattr(exc, "stderr", None) or exc
+        why = why.decode(errors="replace") if isinstance(why, bytes) else why
+        return {"error": f"{type(exc).__name__}: {why}".strip()[:300]}
+
+
 def record(step, repo, paths, skip=None, log=None):
     if step not in STEPS:
         raise SystemExit(f"step must be one of {STEPS}")
     repo = str(Path(repo).resolve())
     blobs = {p.replace("\\", "/"): blob(repo, p) for p in paths}
     extra = {"skip": skip} if skip else {}
+    if step == "untangle" and not skip:
+        extra["graph"] = graph(repo)
     return eventlog.emit("receipt", step, log=log or LOG, repo=repo, blobs=blobs, **extra)
 
 

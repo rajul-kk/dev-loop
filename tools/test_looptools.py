@@ -104,6 +104,31 @@ def test_hidden_needless_and_volatile_links(repo):
     assert time.perf_counter() - t0 < 1.0
 
 
+def test_untangle_receipt_records_graph_counts_before_and_after(repo, tmp_path, monkeypatch):
+    before = codegraph.counts(repo, "HEAD")
+    assert before["files"] == 5 and before["eager_cycles"] == 0 and before["hidden"] >= 1
+    (repo / "pkg" / "core.py").write_text("from .user import Z\nX = 1\n")      # core <-> user: a new eager cycle
+    (repo / "pkg" / "extra.py").write_text("")                                 # new, untracked: still counted
+    after = codegraph.counts(repo)
+    assert after["files"] == 6 and after["eager_cycles"] == 1 and codegraph.counts(repo, "HEAD") == before
+    monkeypatch.chdir(repo)
+    log = tmp_path / "r.jsonl"
+    assert receipts.record("untangle", repo, ["pkg/core.py"], log=log)["graph"] == {"before": before, "after": after}
+    assert "graph" not in receipts.record("review", repo, ["pkg/core.py"], log=log)
+    empty = repo / "empty"
+    empty.mkdir()
+    subprocess.run(["git", "init", "-q", str(empty)], check=True)
+    assert set(receipts.graph(empty)) == {"error"}                             # no commit to compare with
+    (empty / "README").write_text("x")
+    subprocess.run(["git", "-C", str(empty), "-c", "user.name=t", "-c", "user.email=t@t", "add", "."], check=True)
+    subprocess.run(["git", "-C", str(empty), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"],
+                   check=True)
+    (empty / "__init__.py").write_text("")
+    (empty / "m.py").write_text(f"import {empty.name}\n")          # a root package importing itself by name
+    g = receipts.graph(empty)
+    assert g["before"]["files"] == 0 and (g["after"]["files"], g["after"]["edges"]) == (2, 1)
+
+
 # ---- 4 event log ----
 def test_events_state_and_rotation(tmp_path, monkeypatch):
     log = tmp_path / "ev.jsonl"

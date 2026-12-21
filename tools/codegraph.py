@@ -3,9 +3,13 @@
 CLI: python codegraph.py <repo> [--commits 400] [--paths src tests] [--roots src]
 """
 import ast
+import io
 import json
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from collections import Counter
 from itertools import combinations
 from pathlib import Path
@@ -164,9 +168,9 @@ def cycles(graph):
     return out
 
 
-def analyse(repo, paths=(".",), commits=400, min_together=3, min_share=0.5, max_needless_share=0.25, roots=None):
+def analyse(repo, paths=(".",), commits=400, min_together=3, min_share=0.5, max_needless_share=0.25, roots=None, tree=None):
     repo = Path(repo).resolve()
-    report = scan(repo, paths, roots)
+    report = scan(tree or repo, paths, roots)              # `tree`: a copy of the files; history stays the repo's
     graph = graph_of(report)
     population = set(graph)
     hist = [h & population for h in history(repo, commits)]
@@ -190,6 +194,33 @@ def analyse(repo, paths=(".",), commits=400, min_together=3, min_share=0.5, max_
     return json.loads(json.dumps(result))
 
 
+COUNTED = ("hidden", "needless", "volatile", "cycles", "eager_cycles", "errors")
+
+
+def py_files(top):
+    """The working tree's Python files: tracked and new, not ignored or deleted."""
+    listed = git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py").split("\0")
+    return sorted(f for f in set(listed) if f and (Path(top) / f).is_file())
+
+
+def counts(repo, ref=None):
+    """How many files, imports and links of each kind the repo's Python files have at `ref`, or in the working tree."""
+    top = Path(git(repo, "rev-parse", "--show-toplevel").strip())
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tree = Path(tmp) / top.name                            # same folder name: a root package keeps its import name
+        tree.mkdir()
+        if ref and any(f.endswith(".py") for f in git(top, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")):
+            data = subprocess.run(["git", "-C", str(top), "archive", ref, "--", "*.py"], capture_output=True,
+                                  check=True).stdout
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                tar.extractall(tree)
+        elif not ref:
+            for f in py_files(top):
+                (tree / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(top / f, tree / f)
+        r = analyse(top, tree=tree)
+    return {"files": r["files"], "edges": len(r["edges"]), **{k: len(r[k]) for k in COUNTED}}
+
 
 def main(argv):
     import argparse
@@ -205,7 +236,7 @@ def main(argv):
         print(json.dumps(r, indent=1))
         return
     print(f"{r['files']} files, {r['commits']} commits")
-    for k in ("hidden", "needless", "volatile", "cycles", "eager_cycles", "errors", "unresolved"):
+    for k in (*COUNTED, "unresolved"):
         print(f"\n{k}: {len(r[k])}")
         for x in r[k][:15]:
             print("  ", x)
