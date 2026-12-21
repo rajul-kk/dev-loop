@@ -454,7 +454,7 @@ function machineView(){
         ['Jobs at once',Object.entries(m.effective_limits.limits).map(([k,v])=>v+' '+k).join(', ')],
         ['Kept for the system',m.effective_limits.os_reserve_gb+' GB'],
         m.env_overrides.length?['Set by environment',m.env_overrides.join(', ')]:null,
-        ['Autonomy',data.config.autonomy||'defaults'],['Add-ons',data.config.modules.join(', ')||'none']])),
+        ['Autonomy',data.config.autonomy||'defaults'],['Loop',data.config.loop||'full'],['Add-ons',data.config.modules.join(', ')||'none']])),
       svc.length||agents.length?h('section',{},h('h2',{},'Services and agents'),kv([...svc,...agents].map(r=>[r.id,[h('span',{class:bad(r.state)?'you':''},r.state.replace(/(\d{4}-\d\d-\d\dT[\d:]+)/,when)),r.detail?h('div.where',{title:r.detail},r.detail.replace(/\b([0-9a-f]{8})-[0-9a-f-]{27}\b/g,'$1')):null]]))):null,
       timers.length?h('section',{},h('h2',{},'Commit queues'),kv([...queued.map(([n,t])=>{const [a,b]=t.done.split('/');return [n,(b-a)+' waiting'+(!t.due?'':new Date(t.due)<new Date()?', due now':', next '+when(t.due))];}),
         empty.length?['Empty',empty.join(', ')]:null])):null,

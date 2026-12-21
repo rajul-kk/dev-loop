@@ -375,6 +375,12 @@ def test_receipts_follow_content(repo, tmp_path, monkeypatch):
     assert receipts.missing(repo, {"new.py": h2}, log=log) == {}
     later = datetime.now() + timedelta(days=receipts.WINDOW_DAYS + 1)
     assert receipts.missing(repo, {"new.py": h}, log=log, now=later)["new.py"] == ["review", "untangle", "last-review"]
+    for loop_cfg, gaps in (({"preset": "no-triage"}, ["review", "untangle", "last-review"]),
+                           ({"review": "self", "untangle": False}, ["review", "last-review"]),
+                           ({"review": "off", "untangle": False, "last_review": False}, None),
+                           ({"review": "sometimes"}, ["review", "untangle", "last-review"])):  # invalid: the full loop
+        monkeypatch.setitem(receipts.stackconfig.CFG, "loop", loop_cfg)
+        assert receipts.missing(repo, {"new.py": h}, log=log, now=later).get("new.py") == gaps
 
 
 # ---- 8 memory lint ----

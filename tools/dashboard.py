@@ -271,7 +271,7 @@ class State:
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "project_paths": [p["path"] for p in det["projects"] if p["has_tasks"] or p["has_handoff"]],
             "machine": det["machine"],
-            "config": {k: det["config"][k] for k in ("autonomy", "modules", "configured", "path")},
+            "config": {k: det["config"][k] for k in ("autonomy", "loop", "modules", "configured", "path")},
             "sessions": [{k: s[k] for k in ("sid8", "cwd", "idle_min")} for s in det["threads"]["sessions"]],
             "errors": errors,
             "health": health,
