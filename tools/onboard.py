@@ -661,6 +661,13 @@ def wizard(cfg=None, cfg_path=None, cwd=None, inp=input, out=print):
         new_raw, _, w = preset_patch(ans, new_raw)
         warnings.extend(w)
 
+    ans = ask(f"Loop preset [{'/'.join(sorted(stackconfig.LOOP_PRESETS))}, Enter to keep]: ")
+    if ans is None:
+        out("aborted; nothing written")
+        return 0
+    if ans:
+        new_raw = loop_patch(new_raw, ans)
+
     proj_dir = Path(cwd or os.getcwd()).resolve()
     ans = ask(f"Enroll project {proj_dir.as_posix()} in orchestration? [y/N]: ")
     if ans is None:

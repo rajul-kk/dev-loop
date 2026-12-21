@@ -172,12 +172,17 @@ def test_wizard_preview_abort_and_apply(tmp_path, monkeypatch):
     monkeypatch.setattr(onboard.resume, "graphs", lambda now=None: [])
     monkeypatch.setattr(onboard.resume, "transcripts", lambda prefix="": [])
     out_lines = []
-    answers = iter(["balanced", "n", "", "n", "n"])
+    answers = iter(["balanced", "no-triage", "n", "", "n", "n"])
     assert onboard.wizard(cfg_path=cfg_path, cwd=proj, inp=lambda _: next(answers), out=out_lines.append) == 0
     assert json.loads(cfg_path.read_text(encoding="utf-8")) == {}
-    answers = iter(["balanced", "n", "", "n", "y"])
+    answers = iter(["balanced", "no-triage", "n", "", "n", "y"])
     assert onboard.wizard(cfg_path=cfg_path, cwd=proj, inp=lambda _: next(answers), out=out_lines.append) == 0
-    assert json.loads(cfg_path.read_text(encoding="utf-8"))["autonomy"] == "balanced"
+    written = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert written["autonomy"] == "balanced" and written["loop"] == {"preset": "no-triage"}
+    cfg_path.write_text(json.dumps({"loop": {"review": "self"}}), encoding="utf-8")
+    answers = iter(["", "", "n", "", "y", "y"])
+    assert onboard.wizard(cfg_path=cfg_path, cwd=proj, inp=lambda _: next(answers), out=out_lines.append) == 0
+    assert json.loads(cfg_path.read_text(encoding="utf-8")) == {"loop": {"review": "self"}, "block_hand_pushes": True}
     eof_lines = []
     def _eof(_):
         raise EOFError
