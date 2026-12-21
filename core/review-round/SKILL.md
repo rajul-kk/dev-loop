@@ -47,7 +47,7 @@ or should the incident id from `learn.py finding` (devloop steps 3 and 5).
 
 | Bar | Rule |
 |---|---|
-| Speed/RAM | Measured, not reasoned: time and peak RAM before/after on real data, outputs by sha256. No hot path changed: say which were checked. A regression is a bug. |
+| Speed/RAM | Measured, not reasoned: time and peak RAM before/after on real data, outputs by sha256 (`bench.py`, devloop step 2b, does all three). No hot path changed: say which were checked. A regression is a bug. |
 | Complexity | Big-O time and memory at the real sizes; watch scans in loops, repeated reads, whole-file slurps, copies. Improve only if performance, mergeability and readability don't get worse. |
 | Lints | Fix hits; add new ones at devloop step 5. |
 | Comments | One-line docstrings (usage for scripts), comments only for a why the code can't show, no history or review narration (devloop step 2). Every extra line is a should. |
