@@ -166,7 +166,8 @@ python tools/devloop.py onboard loop full --set review=self --apply  # your own:
 Each `--set step=value` changes one step: `lints`, `triage`, `untangle`, `learn`, `docs`, `last_review` and `tests`
 take `on` or `off`; `review` takes `panel` (yours plus a second model's, the default), `self` (yours only) or `off`.
 Lints only, for example, is `onboard loop full --set review=off --set triage=off --set untangle=off --set learn=off
---set docs=off --set last_review=off --set tests=off`. The session status shows a `loop:` line whenever the loop
+--set docs=off --set last_review=off --set tests=off`. The setup wizard (`onboard --wizard`) asks for the
+preset too; Enter keeps the current loop, custom steps included. The session status shows a `loop:` line whenever the loop
 is not the full one. Off steps get no receipt and the commit queue stops asking for them. An invalid setting runs the
 full loop. Assistants never change the setting themselves. Registered gates and a task's evidence policy keep every
 step, check and review they require.

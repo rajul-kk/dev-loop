@@ -383,7 +383,8 @@ owner's loop (`loop` key, checked by `stackconfig.loop_steps`). `enroll-agent`, 
 `unenroll-project` and `limits` validate changes and write only on `--apply` under `<config>.lock`, backing up the
 old file and writing a digest-checked rollback record beside the event log (`onboard rollback <record>` spares edits
 made since apply). Default `autonomy` (`""`), `resources` (`{}`) and `loop` (`{}`) are omitted on write for older-release
-compatibility. Running `onboard` in a terminal (or `--wizard`) opens the stdlib prompt wizard, defaulting to No.
+compatibility. Running `onboard` in a terminal (or `--wizard`) opens the stdlib prompt wizard (autonomy, loop preset,
+project enrollment, RAM reserve, hand pushes), defaulting to No.
 
 `dashboard.py` (`devloop.py dashboard [--port 8765] [--tasks <tasks.json>] [--no-open | --app | --once | --shortcut]`)
 serves a single-file page bound strictly to `127.0.0.1` (other `Host` names refused, strict CSP, `nosniff`, no
