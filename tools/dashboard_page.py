@@ -52,6 +52,7 @@ h2{font:600 17px/1.3 var(--sign);margin:34px 0 8px}
 h3{font:600 14px/1.4 var(--body);margin:16px 0 4px}
 p{margin:6px 0 0;max-width:72ch}
 .lede{color:var(--dim);margin-top:8px}
+.lede+.rows{margin-top:16px}
 .rows{border-top:1px solid var(--line)}
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 18px;padding:11px 0;border-bottom:1px solid var(--line);align-items:baseline}
 .row>.full{grid-column:1/-1}
@@ -186,7 +187,7 @@ function why(id,t,p){
   const held=t.uses.flatMap(r=>Object.entries(p.tasks).filter(([o,x])=>o!==id&&x.state==='running'&&x.uses.includes(r)).map(([o])=>o+' holds '+r));
   const st=d=>p.tasks[d]?(NAMES[p.tasks[d].state]||p.tasks[d].state).toLowerCase():'not in tasks.json';
   return {deps,held,text:[deps.length?'Waiting for '+deps.map(d=>d+' ('+st(d)+')').join(', '):'',
-    held.length&&!deps.length?'Free to start, but '+held.join(' and '):'',t.state==='you'?'Waiting for you':''].filter(Boolean).join('. ')};
+    held.length&&!deps.length?'Free to start, but '+held.join(' and '):''].filter(Boolean).join('. ')};
 }
 function thread(t){
   const th=t.claim&&data.t3&&data.t3.env&&data.t3.threads[t.claim.agent.split(':').pop().slice(0,8)];
@@ -202,7 +203,7 @@ function task(id,t,p,where){
   const key='t:'+p.path+':'+id;
   return fold('task',key,false,[h('span.mark.'+t.state),h('span',{},h('span.id',{},id),where?h('span.where',{},where):null),h('span.where',{},side),h('span.clip',{},t.what)],()=>
     h('div.body',{},h('p',{},t.what||'No description.'),
-      h('dl',{},[['State',NAMES[t.state]||t.state],['Why not moving',t.state!=='done'&&t.state!=='dropped'&&w.text],['After',t.deps.join(', ')],['Uses',t.uses.join(', ')],['Goal',t.serves.join(', ')],
+      h('dl',{},[['Why not moving',t.state!=='done'&&t.state!=='dropped'&&w.text],['After',t.deps.join(', ')],['Uses',t.uses.join(', ')],['Goal',t.serves.join(', ')],
         ['Held by',t.claim&&t.claim.agent+', '+(t.claim.live?'until ':'expired ')+when(t.claim.until)],['Thread',thread(t)],['Ended by',t.ended_by]]
         .filter(r=>r[1]).map(([a,b])=>[h('dt',{},a),h('dd',{},b)])),
       t.state==='ready'||t.state==='you'?h('p',{},askButton(id,t,p)):null,
@@ -280,7 +281,9 @@ function needs(){
 function working(){
   const nm=names(),out=[];
   for(const p of data.projects)for(const [id,t] of byState(p).running)out.push(task(id,t,p,nm(p)));
-  for(const r of data.ps)if(['job','queued','handoff','error'].includes(r.kind))
+  for(const r of data.timeline||[])if(!r.end)out.push(flat('running',h('span.id',{},r.job),r.start?'started '+when(r.start):'',
+    r.state==='overdue'?'past its expected end, '+when(r.due):r.due?'expected by '+when(r.due):'running'));
+  for(const r of data.ps)if(['queued','handoff','error'].includes(r.kind))
     out.push(flat(r.kind==='error'?'you':r.kind==='queued'?'waiting':'running',h('span.id',{},r.id),r.detail,r.kind+', '+r.state));
   return out;
 }
@@ -297,8 +300,8 @@ function nowView(){
   const tidy=data.projects.flatMap(p=>p.upkeep.map(u=>[p,u]));
   return [
     h('h1',{},need.length?plural(need.length,'thing needs','things need')+' you':'Nothing needs you right now'),
-    h('p.lede',{},work.length?plural(work.length,'item')+' in progress.':'No agent is working.',' ',ready?plural(ready,'task')+' ready to start.':'No task is ready to start.'),
-    need.length?[h('h2',{},'Needs you'),h('div.rows',{},need)]:null,
+    need.length?[h('p.lede',{},'Open one to see why it waits and what to do.'),h('div.rows',{},need)]
+      :h('p.lede',{},work.length?plural(work.length,'item')+' in progress.':'No agent is working.',' ',ready?plural(ready,'task')+' ready to start.':'No task is ready to start.'),
     work.length?[h('h2',{},'Working now'),h('div.rows',{},work)]:null,
     h('h2',{},'Projects'),
     data.projects.length?h('div.rows',{},all.filter(live).map(row)):h('p',{},'No project has a tasks.json yet. Say "use devloop" in a project to create one.'),
@@ -428,7 +431,7 @@ function learningSection(){
     h('div.key',{},h('span',{},h('i'),'found'),h('span',{},h('i.r'),'repeats'),h('span',{},h('i.l'),'lessons written'),h('span',{},'8 weeks, oldest first')),
     kv([['Open lessons',l.open+(l.oldest_days!=null?', the oldest '+plural(l.oldest_days,'day')+' old':'')],['Repeats, last 30 days',l.repeats],
       ['Caught by hooks, last 30 days',l.hits],['Lessons checked automatically',l.enforced[0]+' of '+l.enforced[1]],
-      l.make_check.length?['Repeated twice, still checked by hand',l.make_check.join(', ')]:null,
+      l.make_check.length?['Repeated twice, still checked by hand',h('span',{title:l.make_check.join(', ')},plural(l.make_check.length,'lesson'))]:null,
       ...Object.entries(l.timing).map(([c,[n,m]])=>[c[0].toUpperCase()+c.slice(1)+' jobs take','x'+m+' of their estimate ('+plural(n,'job')+')'])]));
 }
 function machineView(){
@@ -437,12 +440,14 @@ function machineView(){
   const inc=data.inbox.blockers.filter(x=>x.kind==='incident');
   const timers=hl.timer&&hl.timer.folders?Object.entries(hl.timer.folders):[];
   const upkeep=['memory','skills'].flatMap(k=>Array.isArray(hl[k])?hl[k]:hl[k]&&hl[k].error?[k+': '+hl[k].error]:[]).map(x=>typeof x==='string'?x:JSON.stringify(x));
-  const recent=data.sessions.filter(s=>s.idle_min<1440).sort((a,b)=>a.idle_min-b.idle_min);
+  const today=data.sessions.filter(s=>s.idle_min<1440),recent=today.filter(s=>s.idle_min<120).sort((a,b)=>a.idle_min-b.idle_min);
+  const queued=timers.filter(([,t])=>{const [a,b]=t.done.split('/');return a!==b;}),empty=timers.filter(x=>!queued.includes(x)).map(([n])=>n);
   const agents=kind('agent'),svc=kind('service');
   return [
     h('h1',{},'Machine'),
     h('p.lede',{},m.ram_free_gb+' GB of '+m.ram_total_gb+' GB memory free. '+(m.active_slots||m.queued_jobs?plural(m.active_slots,'job')+' running, '+m.queued_jobs+' queued.':'No job is running.')),
     h('div.gauge'+(used>=85?'.hot':''),{role:'img','aria-label':used+'% of memory used'},h('i',{style:'width:'+used+'%'})),
+    jobsSection(),
     h('div.cols',{},
       h('section',{},h('h2',{},'Capacity'),kv([
         ...Object.entries(m.disks||{}).map(([d,gb])=>['Disk '+d,gb+' GB free']),
@@ -450,10 +455,12 @@ function machineView(){
         ['Kept for the system',m.effective_limits.os_reserve_gb+' GB'],
         m.env_overrides.length?['Set by environment',m.env_overrides.join(', ')]:null,
         ['Autonomy',data.config.autonomy||'defaults'],['Add-ons',data.config.modules.join(', ')||'none']])),
-      svc.length||agents.length?h('section',{},h('h2',{},'Services and agents'),kv([...svc,...agents].map(r=>[r.id,[h('span',{class:bad(r.state)?'you':''},r.state.replace(/(\d{4}-\d\d-\d\dT[\d:]+)/,when)),r.detail?h('div.where',{},r.detail):null]]))):null,
-      timers.length?h('section',{},h('h2',{},'Commit queues'),kv(timers.map(([n,t])=>{const [a,b]=t.done.split('/');return [n,a===b?'empty':(b-a)+' waiting'+(!t.due?'':new Date(t.due)<new Date()?', due now':', next '+when(t.due))];}))):null,
-      recent.length?h('section',{},h('h2',{},'Sessions today'),kv(recent.map(s=>[s.sid8,[s.cwd||'unknown folder',h('div.where',{},s.idle_min<2?'active now':'idle '+(s.idle_min<60?s.idle_min+' min':Math.round(s.idle_min/60)+' h'))]]))):null),
-    jobsSection(),learningSection(),
+      svc.length||agents.length?h('section',{},h('h2',{},'Services and agents'),kv([...svc,...agents].map(r=>[r.id,[h('span',{class:bad(r.state)?'you':''},r.state.replace(/(\d{4}-\d\d-\d\dT[\d:]+)/,when)),r.detail?h('div.where',{title:r.detail},r.detail.replace(/\b([0-9a-f]{8})-[0-9a-f-]{27}\b/g,'$1')):null]]))):null,
+      timers.length?h('section',{},h('h2',{},'Commit queues'),kv([...queued.map(([n,t])=>{const [a,b]=t.done.split('/');return [n,(b-a)+' waiting'+(!t.due?'':new Date(t.due)<new Date()?', due now':', next '+when(t.due))];}),
+        empty.length?['Empty',empty.join(', ')]:null])):null,
+      today.length?h('section',{},h('h2',{},'Sessions today'),kv([...recent.map(s=>[s.sid8,[s.cwd||'unknown folder',h('div.where',{},s.idle_min<2?'active now':'idle '+(s.idle_min<60?s.idle_min+' min':Math.round(s.idle_min/60)+' h'))]]),
+        today.length>recent.length?['Idle 2 h or more',plural(today.length-recent.length,'session')]:null])):null),
+    learningSection(),
     inc.length?fold('group','inc',false,['Open lessons',h('span.dim',{},inc.length)],()=>[h('p.dim',{},'Failures and review findings that still need a check or a written lesson.'),h('div.rows',{},inc.map(x=>h('div.row',{},h('span',{},x.text),h('span.where',{},x.source))))]):null,
     upkeep.length?fold('group','upkeep',false,['Notes and skills to tidy',h('span.dim',{},upkeep.length)],()=>h('div.rows',{},upkeep.map(x=>h('div.row',{},h('span.full',{},x))))):null,
     Object.entries(data.errors).map(([k,v])=>h('p.you',{},k+' could not be read: '+v)),
