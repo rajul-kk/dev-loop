@@ -14,6 +14,7 @@ import flags
 import learn
 import loop
 import mcp_server
+import onboard
 import pytest
 import stackconfig
 
@@ -295,6 +296,52 @@ def test_timeline_marks_failures_results_and_late_jobs():
     assert runs["slow"]["state"] == "running" and runs["slow"]["due"] == "2026-01-02T12:30:00"
     assert runs["quick"]["state"] == "running" and runs["quick"]["due"] == "2026-01-02T12:30:00"
     assert dashboard.timeline([], holders[:1], now + timedelta(hours=1))[0]["state"] == "overdue"
+
+
+def test_dashboard_loop_change_previews_then_applies_exactly_what_it_showed(graph, get):
+    cfg = stackconfig.config_path()
+    before = cfg.read_bytes()
+    ask = {"preset": "no-triage", "set": ["review=self"]}
+    assert post(get, "/api/loop", ask, X_Devloop_Token=None)[0] == 403
+    code, _, raw = post(get, "/api/loop", ask)
+    shown = json.loads(raw)
+    assert code == 200 and not shown["applied"] and '+    "preset": "no-triage"' in shown["diff"]
+    assert "super-secret" not in raw and "top-secret-value" not in raw and cfg.read_bytes() == before
+    assert post(get, "/api/loop", {**ask, "diff": "something else"})[0] == 409 and cfg.read_bytes() == before
+    assert json.loads(post(get, "/api/loop", {**ask, "diff": shown["diff"]})[2])["applied"]
+    assert json.loads(cfg.read_text(encoding="utf-8")) == {**json.loads(before), "loop": {"preset": "no-triage", "review": "self"}}
+    event = eventlog.tail(0)[-1]
+    assert event["job"] == "owner" and event["event"] == "loop" and event["source"] == "dashboard" and onboard.rollback_config(event["record"]) is not None
+    assert cfg.read_bytes() == before
+    assert post(get, "/api/loop", {**ask, "diff": shown["diff"]})[0] == 200
+    snap = json.loads(get("/api/snapshot?refresh=1")[2])
+    assert snap["config"]["loop"].startswith("no-triage with changes")
+    assert snap["loop_form"]["preset"] == "no-triage" and snap["loop_form"]["steps"]["review"] == "self"
+    assert json.loads(post(get, "/api/loop", ask)[2])["diff"] == ""
+    assert post(get, "/api/loop", {**ask, "diff": shown["diff"]})[0] == 409
+    full = {"preset": "full", "set": []}
+    back = json.loads(post(get, "/api/loop", full)[2])["diff"]
+    assert post(get, "/api/loop", {**full, "diff": back})[0] == 200 and "loop" not in json.loads(cfg.read_text(encoding="utf-8"))
+
+
+def test_config_changed_since_it_was_read_is_not_overwritten(graph):
+    cfg = stackconfig.config_path()
+    before = cfg.read_bytes()
+    with pytest.raises(LookupError):
+        onboard.apply_config(cfg, {"loop": {"docs": False}}, expect={"tasks": "older"})
+    assert cfg.read_bytes() == before
+
+
+def test_loop_form_offers_the_full_loop_for_an_invalid_setting(graph):
+    stackconfig.config_path().write_text('{"loop": {"preset": "no-triage", "docs": "maybe"}}', encoding="utf-8")
+    form = dashboard.loop_form()
+    assert form["preset"] == "full" and form["steps"] == stackconfig.LOOP_STEPS
+
+
+@pytest.mark.parametrize("body", [{"preset": None, "set": []}, {"preset": "full", "set": "x"},
+                                  {"preset": "full", "set": ["review=maybe"]}, {"preset": "full", "set": [5]}])
+def test_dashboard_loop_change_refuses_bad_input(get, body):
+    assert post(get, "/api/loop", body)[0] == 400
 
 
 def test_upkeep_lists_loose_ends_in_the_records(tmp_path):

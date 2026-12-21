@@ -522,8 +522,9 @@ def render_diff(old_raw, new_raw, cfg_path):
     ))
 
 
-def apply_config(cfg_path, new_raw, *, record_dir=None, init_tasks=None, write_cfg=True):
-    """Validate, back up, atomically write config and record a sha256 rollback entry."""
+def apply_config(cfg_path, new_raw, *, record_dir=None, init_tasks=None, write_cfg=True, expect=None):
+    """Validate, back up, atomically write config and record a sha256 rollback entry; LookupError, with nothing
+    written, if the config is no longer `expect`."""
     path = Path(cfg_path).resolve()
     validate_config_obj(new_raw)
     cleaned = _clean_for_write(new_raw)
@@ -535,6 +536,8 @@ def apply_config(cfg_path, new_raw, *, record_dir=None, init_tasks=None, write_c
     rec = {"time": stamp, "path": path.as_posix(), "wrote_config": bool(write_cfg), "existed": False, "backup": None, "sha": None}
     if write_cfg:
         with taskgraph.locked(path):
+            if expect is not None and read_raw_config(path) != expect:
+                raise LookupError("the config changed since this preview; preview it again")
             existed = path.exists()
             backup = None
             if existed:
@@ -577,7 +580,7 @@ def rollback_config(record_path):
     return path
 
 
-def _release_warning(raw, new_raw, cfg):
+def release_warning(raw, new_raw, cfg):
     added = [k for k in OMIT_IF_DEFAULT if k not in raw and k in _clean_for_write(new_raw)]
     if added and _is_staged(cfg["tools_dir"]):
         return [f"staged release detected: writing {added} requires rollback targets with updated stackconfig.py"]
@@ -608,7 +611,7 @@ def _format_detect(d):
 
 
 def _preview_or_apply(cfg_file, raw, new_raw, warnings, *, apply=False, as_json=False, init_tasks=None, cfg=None):
-    warnings = list(warnings) + _release_warning(raw, new_raw, cfg or stackconfig.load(cfg_file))
+    warnings = list(warnings) + release_warning(raw, new_raw, cfg or stackconfig.load(cfg_file))
     diff = render_diff(raw, new_raw, cfg_file)
     will_init = Path(init_tasks).resolve().as_posix() if init_tasks is not None else None
     changed = bool(diff or will_init)
@@ -697,7 +700,7 @@ def wizard(cfg=None, cfg_path=None, cwd=None, inp=input, out=print):
         out("no changes selected; nothing written")
         return 0
     out("\n" + diff)
-    for w in warnings + _release_warning(raw, new_raw, cur_cfg):
+    for w in warnings + release_warning(raw, new_raw, cur_cfg):
         out(f"warning: {w}")
     confirm = ask(f"Apply changes to {cfg_file.as_posix()}? [y/N]: ")
     if confirm and confirm.lower() == "y":

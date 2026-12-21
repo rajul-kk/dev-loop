@@ -1,11 +1,13 @@
 """Local dashboard: what needs the owner, what is running, every project's tasks, plan, notes and the machine.
-It changes records only when its own page answers an owner question or turns alerts off or on (the quiet flag).
+It changes records only when its own page answers an owner question, turns alerts off or on (the quiet flag) or
+applies a change of the owner's loop.
 
 CLI: python dashboard.py [--port 8765] [--tasks <tasks.json>] [--no-open | --app | --once | --shortcut]
      --app opens its own window and stops the server 10 minutes after that window closes;
      --shortcut adds that command to the Windows Start menu.
 """
 import argparse
+import difflib
 import hashlib
 import hmac
 import json
@@ -294,6 +296,7 @@ class State:
             "machine": det["machine"],
             "config": {k: det["config"][k] for k in ("autonomy", "loop", "modules", "configured", "path")},
             "sessions": [{k: s[k] for k in ("sid8", "cwd", "idle_min")} for s in det["threads"]["sessions"]],
+            "loop_form": loop_form(),
             "errors": errors,
             "health": health,
             "learning": _guarded(errors, "learning", learning_view, None),
@@ -458,6 +461,40 @@ def set_quiet(on):
         flags.clear("quiet")
 
 
+def loop_form():
+    """What the loop picker offers: the current preset and steps, each preset's steps and the review modes."""
+    cfg = stackconfig.load()
+    try:
+        stackconfig.loop_steps(cfg, strict=True)
+        preset = cfg["loop"].get("preset", "full")
+    except ValueError:
+        preset = "full"
+    return {"preset": preset, "steps": stackconfig.loop_steps(cfg),
+            "presets": {k: {**stackconfig.LOOP_STEPS, **v} for k, v in stackconfig.LOOP_PRESETS.items()},
+            "review": stackconfig.REVIEW_MODES}
+
+
+def set_loop(body):
+    """Preview a loop change or, given back the `diff` it showed, write it; LookupError if the config changed since."""
+    sets = body.get("set")
+    if not isinstance(sets, list) or not all(isinstance(s, str) for s in sets):
+        raise ValueError("send `set` as a list of step=value strings")
+    path = stackconfig.config_path()
+    raw = onboard.read_raw_config(path)
+    new = onboard.loop_patch(raw, body.get("preset"), sets)
+    # The rest of the config can hold secrets, so the diff covers only the loop.
+    old, now = (json.dumps({"loop": c.get("loop", {})}, indent=2).splitlines() for c in (raw, new))
+    diff = "\n".join(list(difflib.unified_diff(old, now, n=99, lineterm=""))[3:])
+    out = {"diff": diff, "warnings": onboard.release_warning(raw, new, stackconfig.load(path)), "applied": False}
+    if "diff" in body:
+        if not diff or body["diff"] != diff:
+            raise LookupError("the config changed since this preview; preview it again")
+        rec = onboard.apply_config(path, new, expect=raw)
+        eventlog.emit("owner", "loop", loop=stackconfig.loop_describe(new), source="dashboard", record=rec.as_posix())
+        out["applied"] = True
+    return out
+
+
 def page(snapshot=None, token=""):
     """The page with `snapshot` inlined, so the first paint needs no request; without `token` it offers no writes."""
     data = json.dumps(snapshot, allow_nan=False, default=str).replace("<", "\\u003c")
@@ -524,7 +561,7 @@ def make_handler(state, token=None):
         def do_POST(self):
             self.server.idle_checks = 0
             path, host = urllib.parse.urlsplit(self.path).path, self.headers.get("Host", "")
-            if path not in ("/api/answer", "/api/quiet"):
+            if path not in ("/api/answer", "/api/quiet", "/api/loop"):
                 return self._deny()
             # Any web page can POST to 127.0.0.1; only this server's own page sends its origin and token.
             if (urllib.parse.urlsplit("//" + host).hostname not in HOSTS or self.headers.get("Origin") != f"http://{host}"
@@ -540,6 +577,8 @@ def make_handler(state, token=None):
                     raise ValueError("send a JSON object")
                 if path == "/api/answer":
                     return self._json(200, state.answer(body.get("project"), body.get("question"), body.get("answer")))
+                if path == "/api/loop":
+                    return self._json(200, set_loop(body))
                 set_quiet(body.get("on") is True)
                 return self._json(200, {"quiet": body.get("on") is True})
             except LookupError as exc:
