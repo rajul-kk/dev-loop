@@ -56,7 +56,7 @@ p{margin:6px 0 0;max-width:72ch}
 .row>.full{grid-column:1/-1}
 .id{font-weight:600}
 .where{color:var(--dim);font-size:13px;font-weight:400}
-.id+.where{margin-left:8px}.bit{margin-right:12px}
+.id+.where,.sum>span:nth-child(2)>.where{margin-left:8px}.bit{margin-right:12px}
 .clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--dim)}
 .act{border:1px solid var(--line);border-radius:6px;padding:3px 10px;font-size:13px;background:var(--panel);white-space:nowrap}
 .act:hover{border-color:var(--dim)}
@@ -85,7 +85,7 @@ details>summary::-webkit-details-marker{display:none}
 .group>summary::after{content:"show";font:13px var(--body);color:var(--dim);margin-left:auto}
 .group[open]>summary::after{content:"hide"}
 .task{border-bottom:1px solid var(--line)}
-.task>summary{padding:9px 0;display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 10px;align-items:baseline}
+.task>summary,.task>.sum{padding:9px 0;display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 10px;align-items:baseline}
 .task>summary:hover .id{text-decoration:underline;text-underline-offset:3px}
 .task .clip{grid-column:2/-1}
 .task[open] .clip{display:none}
@@ -115,7 +115,7 @@ code{font:12.5px/1.5 var(--mono);background:var(--panel);padding:1px 4px;border-
   h1{font-size:24px}
 }
 .embed,.embed body{background:none}
-.embed #app{min-height:0}.embed main{padding:16px 2px 8px;max-width:none}.embed #rail{padding:0 4px 8px 2px}
+.embed #app{min-height:0}.embed main{padding:16px 10px 8px;max-width:none}.embed #rail{padding:2px 10px 8px}
 .embed h1{font-size:21px}
 .embed .brand b{display:none}
 @media(min-width:861px){.embed #rail{padding:16px 12px}.embed main{padding:24px 40px 32px}}
@@ -148,10 +148,11 @@ function h(name,props,...kids){
   return n;
 }
 const plural=(n,one,many)=>n+' '+(n===1?one:many||one+'s');
-const clock=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+const clock=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const when=t=>{const d=new Date(t);return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString([],{day:'numeric',month:'short'})+', ')+clock(t);};
 const byState=p=>{const g={you:[],running:[],ready:[],waiting:[],done:[],dropped:[]};for(const [id,t] of Object.entries(p.tasks))(g[t.state]||g.waiting).push([id,t]);return g;};
 const route=()=>{const p=decodeURIComponent((EMBED?ui.at:location.hash).slice(2));return p==='machine'?{view:'machine'}:{view:'project',p:data.projects.find(x=>p==='p/'+x.path)};};
+const flat=(mark,title,where,side)=>h('div.task',{},h('div.sum',{},h('span.mark.'+mark),h('span',{},title,where?h('span.where',{},where):null),h('span.where',{},side||'')));
 const link=p=>'#/p/'+encodeURIComponent(p.path);
 const names=()=>{const c={};for(const p of data.projects)c[p.name]=(c[p.name]||0)+1;return p=>c[p.name]>1?p.path:p.name.replace(/^\./,'');};
 
@@ -160,7 +161,7 @@ function track(p){
   if(!total)return null;
   const label=Object.entries(g).filter(([k,v])=>v.length&&k!=='dropped').map(([k,v])=>v.length+' '+NAMES[k].toLowerCase()).join(', ');
   return h('div.track',{role:'img','aria-label':label,title:label},
-    ['done','running','you','ready','waiting'].flatMap(s=>g[s].map(()=>h('i.s-'+s))));
+    g.done.length?h('i',{style:'flex-grow:'+g.done.length}):null,['running','you','ready','waiting'].flatMap(s=>g[s].map(()=>h('i.s-'+s))));
 }
 function task(id,t,p,where){
   const blockers=t.deps.filter(d=>!p.tasks[d]||p.tasks[d].state!=='done');
@@ -196,19 +197,18 @@ function askButton(id,t,p){
 function needs(){
   const strip=x=>x.kind==='question'?x.text.slice(x.source.length+2):x.text,nm=names(),out=[];
   for(const p of data.projects)for(const [id,t] of byState(p).you)out.push(task(id,t,p,nm(p)));
-  const line=(title,where,tone)=>h('div.row',{},h('span',{},title),h('span.where'+(tone||''),{},where));
   const proj=src=>{const p=data.projects.find(x=>x.path===src);return p?nm(p):src;};
-  for(const x of data.inbox.decisions)out.push(line(strip(x),'question, '+proj(x.source)));
-  for(const x of [...data.inbox.flags,...data.inbox.budgets])out.push(line(x.text,x.kind));
-  for(const x of data.inbox.blockers)if(x.kind!=='incident')out.push(line(x.text,proj(x.source),'.you'));
-  for(const x of data.inbox.errors)out.push(line(x.text,'could not be read','.you'));
+  for(const x of data.inbox.decisions)out.push(flat('you',strip(x),proj(x.source),'question'));
+  for(const x of [...data.inbox.flags,...data.inbox.budgets])out.push(flat('waiting',x.text,'',x.kind.replace(/_/g,' ')));
+  for(const x of data.inbox.blockers)if(x.kind!=='incident')out.push(flat('you',x.text,proj(x.source),x.kind.replace(/_/g,' ')));
+  for(const x of data.inbox.errors)out.push(flat('you',x.text,'','could not be read'));
   return out;
 }
 function working(){
   const nm=names(),out=[];
   for(const p of data.projects)for(const [id,t] of byState(p).running)out.push(task(id,t,p,nm(p)));
   for(const r of data.ps)if(['job','queued','handoff','error'].includes(r.kind))
-    out.push(h('div.row',{},h('span',{},h('span.id',{},r.id),h('span.where',{},r.detail)),h('span.where',{},r.kind+', '+r.state)));
+    out.push(flat(r.kind==='error'?'you':r.kind==='queued'?'waiting':'running',h('span.id',{},r.id),r.detail,r.kind+', '+r.state));
   return out;
 }
 function nowView(){
@@ -349,7 +349,7 @@ function rail(r){
   $('rail').replaceChildren(h('div.brand',{},logo(),h('b',{},'dev-loop')),
     item('#/','Now',!r.p&&r.view!=='machine'),...live.map(p=>item(link(p),nm(p),r.p&&r.p.path===p.path,badge(p))),h('hr'),
     item('#/machine','Machine',r.view==='machine'),
-    h('div',{id:'foot'},h('span',{title:'Machine facts read '+when(data.generated_at)},'Read '+clock(data.generated_at)),h('button',{'data-k':'refresh',on:{click:()=>poll(true)}},'Refresh'),
+    h('div',{id:'foot'},h('span',{title:'Machine facts read '+when(data.generated_at)},'Updated '+clock(data.generated_at)),h('button',{'data-k':'refresh',on:{click:()=>poll(true)}},'Refresh'),
       hostModes.includes('fullscreen')&&hostMode!=='fullscreen'?h('button',{'data-k':'full',on:{click:()=>host('ui/request-display-mode',{mode:'fullscreen'})}},'Expand'):null));
 }
 function logo(){
@@ -362,7 +362,7 @@ function logo(){
 function render(force){
   if(!data)return;
   const r=route(),key=r.view==='machine'?JSON.stringify(data):JSON.stringify([data.projects,data.inbox,data.ps]);
-  if(!force&&key===seen){$('foot').firstChild.textContent='Read '+clock(data.generated_at);return;}
+  if(!force&&key===seen){$('foot').firstChild.textContent='Updated '+clock(data.generated_at);return;}
   seen=key;
   const at=document.activeElement,k=at&&at.dataset.k,sel=at&&at.id==='q'?at.selectionStart:null;
   rail(r);
