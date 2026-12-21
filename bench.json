@@ -1,0 +1,3 @@
+{
+  "running-sessions": {"cmd": ["python", "bench/running_sessions.py"]}
+}
