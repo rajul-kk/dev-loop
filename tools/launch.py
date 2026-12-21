@@ -149,7 +149,7 @@ def exe(name):
         b = Path(git).resolve().parents[1] / "bin" / "bash.exe"
         if b.is_file():
             return str(b)
-    return shutil.which(name) or name
+    return shutil.which(name) or (sys.executable if name == "python" else name)    # some systems have only python3
 
 
 def keep_awake():
@@ -160,10 +160,10 @@ def keep_awake():
 def run_measured(cmd, cwd, out):
     """(exit code, peak RAM in GB: the whole process tree on Windows, its largest process on POSIX; or None)."""
     if os.name != "nt":
-        import resource
-        rc = subprocess.run(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
-        kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss   # bytes on macOS
-        return rc, kb / (2 ** 30 if sys.platform == "darwin" else 2 ** 20)
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        _, status, used = os.wait4(proc.pid, 0)    # this child only: RUSAGE_CHILDREN keeps the peak of every earlier one
+        proc.returncode = os.waitstatus_to_exitcode(status)
+        return proc.returncode, used.ru_maxrss / (2 ** 30 if sys.platform == "darwin" else 2 ** 20)    # bytes on macOS
     k, job = _kernel32(), None
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                             creationflags=subprocess.CREATE_NO_WINDOW | 0x4)   # suspended until it is in the job
