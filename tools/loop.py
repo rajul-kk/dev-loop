@@ -37,8 +37,8 @@ def tasks_section(path):
     ready = taskgraph.ready(t)
     _, holds = taskgraph.blocked(t)
     return dict(problems=problems,
-                agent=[f"{k}: {t[k].get('what', '')}" for k in ready if t[k].get("owner", "agent") != "student"],
-                student=[f"{k}: {t[k].get('what', '')}" for k in ready if t[k].get("owner") == "student"],
+                agent=[f"{k}: {t[k].get('what', '')}" for k in ready if not taskgraph.for_owner(t[k])],
+                student=[f"{k}: {t[k].get('what', '')}" for k in ready if taskgraph.for_owner(t[k])],
                 running=[k + (f" ({s[1]}{', EXPIRED' if s[0] == 'expired' else ''})"
                               if (s := taskgraph.claim_state(v)) else "")
                          for k, v in t.items() if v.get("status") == "running"],
@@ -101,7 +101,7 @@ def owner_tasks(path):
     return {
         f"task:{path}:{tid}": f"{path.parent}: {tid}: {tasks[tid].get('what', '')}"
         for tid in taskgraph.ready(tasks)
-        if tasks[tid].get("owner") == "student"
+        if taskgraph.for_owner(tasks[tid])
     }
 
 

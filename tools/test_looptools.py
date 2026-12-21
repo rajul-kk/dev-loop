@@ -289,7 +289,8 @@ def test_loop_status_sections(tmp_path, monkeypatch):
     import loop
     tj = tmp_path / "tasks.json"
     tj.write_text(json.dumps({"tasks": {"a": {"deps": [], "owner": "student", "what": "pick"},
-                                        "b": {"deps": ["a"]}, "c": {"deps": []}}}))
+                                        "b": {"deps": ["a"]}, "c": {"deps": []},
+                                        "d": {"deps": [], "owner": "owner", "what": "sign"}}}))
     sched = tmp_path / "sched"
     sched.mkdir()
     (sched / "plan.json").write_text(json.dumps({"repo": "X:/r/proj", "gap_min": [1, 2], "commits": [{}, {}]}))
@@ -300,7 +301,8 @@ def test_loop_status_sections(tmp_path, monkeypatch):
     eventlog.emit("job1", "start", log=log)
     eventlog.emit("timer:x", "commit", log=log)
     t = loop.tasks_section(tj)
-    assert t["student"] == ["a: pick"] and t["agent"] == ["c: "] and t["bottlenecks"] == [("a", 1)]
+    assert t["student"] == ["a: pick", "d: sign"] and t["agent"] == ["c: "] and t["bottlenecks"] == [("a", 1)]
+    assert list(loop.owner_tasks(tj).values()) == [f"{tmp_path}: a: pick", f"{tmp_path}: d: sign"]
     assert list(loop.jobs_section(log)) == ["job1"]
     tm = loop.timer_section(sched)
     assert tm["alive"] is False and tm["folders"]["proj"] == dict(done="1/2", due="2026-01-01T00:00:00", unpushed=1)

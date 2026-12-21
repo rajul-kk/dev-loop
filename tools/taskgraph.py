@@ -274,6 +274,11 @@ def check(tasks):
     return bad
 
 
+def for_owner(task):
+    """True for a task the owner does: any owner but "agent" ("owner", "student"); no owner means an agent's."""
+    return task.get("owner", "agent") != "agent"
+
+
 def ready(tasks):
     """Todo tasks whose deps are all done, in file order (the order the goals file gives)."""
     return [t for t, v in tasks.items() if v.get("status", "todo") == "todo"
