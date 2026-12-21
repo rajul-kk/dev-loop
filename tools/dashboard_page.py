@@ -62,6 +62,11 @@ p{margin:6px 0 0;max-width:72ch}
 .clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--dim)}
 .act{border:1px solid var(--line);border-radius:6px;padding:3px 10px;font-size:13px;background:var(--panel);white-space:nowrap}
 .act:hover{border-color:var(--dim)}
+.act[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.picks{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}.picks>span{margin-right:4px}
+fieldset{border:0;margin:0;padding:0;min-width:0}fieldset:disabled{opacity:.6}
+.pick{display:flex;gap:10px;align-items:baseline;padding:4px 0}
+pre{font:12.5px/1.5 var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:10px 0;overflow-x:auto}
 .track{display:flex;gap:1px;height:14px;align-items:center;margin:8px 0 2px}
 .track i{flex:1 1 0;min-width:0;height:6px;background:var(--done)}
 .track i:first-child{border-top-left-radius:3px;border-bottom-left-radius:3px}.track i:last-child{border-top-right-radius:3px;border-bottom-right-radius:3px}
@@ -478,11 +483,37 @@ function machineView(){
         empty.length?['Empty',empty.join(', ')]:null])):null,
       today.length?h('section',{},h('h2',{},'Sessions today'),kv([...recent.map(s=>[s.sid8,[s.cwd||'unknown folder',h('div.where',{},s.idle_min<2?'active now':'idle '+(s.idle_min<60?s.idle_min+' min':Math.round(s.idle_min/60)+' h'))]]),
         today.length>recent.length?['Idle 2 h or more',plural(today.length-recent.length,'session')]:null])):null),
+    loopSection(),
     learningSection(),
     inc.length?fold('group','inc',false,['Open lessons',h('span.dim',{},inc.length)],()=>[h('p.dim',{},'Failures and review findings that still need a check or a written lesson.'),h('div.rows',{},inc.map(x=>h('div.row',{},h('span',{},x.text),h('span.where',{},x.source))))]):null,
     upkeep.length?fold('group','upkeep',false,['Notes and skills to tidy',h('span.dim',{},upkeep.length)],()=>h('div.rows',{},upkeep.map(x=>h('div.row',{},h('span.full',{},x))))):null,
     Object.entries(data.errors).map(([k,v])=>h('p.you',{},k+' could not be read: '+v)),
   ];
+}
+
+const STEPS={lints:'Read the lessons that fit before starting',triage:'A triage agent sorts the findings first',untangle:'Untangle the code that was touched',learn:'Turn each mistake into a lesson',docs:'Update the docs the change made stale',last_review:'Review the fixes once more',tests:'Run lint and tests before the commit'};
+const PRESETS={full:'Everything','no-triage':'No triage'},REVIEWS={panel:'Two models',self:'One model',off:'Off'};
+function loopSection(){
+  if(EMBED||!TOKEN)return null;
+  const f=data.loop_form,d=ui.loop||{preset:f.preset,steps:f.steps},edit=(x,say)=>{ui.loop=x&&{...d,shown:null,...x};ui.loopSay=say||'';ui.loopBusy=false;render(true);};
+  const picks=(name,opts,names,cur,go)=>h('div.picks',{role:'group','aria-label':name},h('span',{},name),opts.map(k=>h('button.act',{'aria-pressed':String(k===cur),'data-k':'loop:'+name+k,on:{click:()=>go(k)}},names[k]||k)));
+  const send=async diff=>{
+    const base=f.presets[d.preset],set=Object.keys(base).filter(k=>d.steps[k]!==base[k]).map(k=>k+'='+(d.steps[k]===true?'on':d.steps[k]===false?'off':d.steps[k]));
+    ui.loopBusy=true;render(true);
+    try{
+      const r=await write('/api/loop',{preset:d.preset,set,...(diff?{diff}:{})});
+      if(r.applied)await poll(true);
+      edit(r.diff&&!r.applied?{shown:r}:null,r.applied?'Applied. New sessions use it; one already running sees it at its next status check.':r.diff?'':'This is already your loop.');
+    }catch(e){edit({},'Not applied: '+e.message);}
+    const go=document.querySelector('[data-k="loop:go"]');if(go)go.focus({preventScroll:true});
+  };
+  return fold('group','loop',false,['Your loop',h('span.dim',{},data.config.loop)],()=>[
+    h('p.dim',{},'Which steps run on every change. Gates and tasks that require a step keep it.'),
+    h('fieldset',{disabled:ui.loopBusy},picks('Start from',Object.keys(f.presets),PRESETS,d.preset,k=>edit({preset:k,steps:f.presets[k]})),
+    picks('Review by',f.review,REVIEWS,d.steps.review,k=>edit({steps:{...d.steps,review:k}})),
+    Object.keys(d.steps).filter(k=>k!=='review').map(k=>h('label.pick',{},h('input',{type:'checkbox',checked:d.steps[k],'data-k':'loop:'+k,on:{change:e=>edit({steps:{...d.steps,[k]:e.target.checked}})}}),STEPS[k]||k)),
+    d.shown?[h('pre',{},d.shown.diff),d.shown.warnings.map(w=>h('p.you',{},w))]:null,
+    h('div.picks',{},d.shown?h('button.act',{'data-k':'loop:go',on:{click:()=>send(d.shown.diff)}},'Apply this change'):h('button.act',{'data-k':'loop:go',on:{click:()=>send()}},'Preview the change'),h('span.dim',{role:'status'},ui.loopSay||'')))]);
 }
 
 function rail(r){

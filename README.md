@@ -87,11 +87,11 @@ python tools/devloop.py dashboard             # web UI at http://127.0.0.1:8765/
 python tools/devloop.py dashboard --once      # one JSON snapshot to stdout, no server
 ```
 
-The first view lists what needs you, what is running, how far each project is and the loose ends in the records. Type an answer under an open question and it becomes a row in that project's `decisions.md`, and the question leaves `handoff.md`. Open a project for its tasks (each says why it is not moving, and links to the T3 Code thread that holds it), its plan in waves, goals, handoff, log and decisions; a task's "Show its record" lists the commits, recent events, decisions and log lines that name it. The Machine view adds the last 24 hours of jobs, with any that failed or ran past their expected end, and a weekly chart of mistakes found, repeated and turned into lessons. The page updates by itself every 5 seconds.
+The first view lists what needs you, what is running, how far each project is and the loose ends in the records. Type an answer under an open question and it becomes a row in that project's `decisions.md`, and the question leaves `handoff.md`. Open a project for its tasks (each says why it is not moving, and links to the T3 Code thread that holds it), its plan in waves, goals, handoff, log and decisions; a task's "Show its record" lists the commits, recent events, decisions and log lines that name it. The Machine view lets you choose your loop and adds the last 24 hours of jobs, with any that failed or ran past their expected end, and a weekly chart of mistakes found, repeated and turned into lessons. The page updates by itself every 5 seconds.
 
 Desktop alerts announce new questions, tasks waiting for you, failed or late jobs and gate results, while the page is open somewhere (a page in a background tab checks once a minute). "Alerts on" at the bottom of the page turns every dev-loop alert off with one click, including the extension's `notify` digest, and back on with another; "Allow desktop alerts" beside it asks the browser to show them. From a terminal: `python tools/flags.py set quiet "<why>"` and `python tools/flags.py clear quiet`.
 
-The dashboard binds only to `127.0.0.1`, never reads or prints secret values from your config, and its reads never modify logs or learning files. It changes records in two ways only, both from its own page: an answer to an open question, and the alerts switch. Those requests must carry the page's own origin and a token that changes each time the server starts, so another web page cannot send them.
+The dashboard binds only to `127.0.0.1`, never reads or prints secret values from your config, and its reads never modify logs or learning files. It changes records in three ways only, all from its own page: an answer to an open question, the alerts switch, and a change of your loop. Those requests must carry the page's own origin and a token that changes each time the server starts, so another web page cannot send them.
 
 ### Installing the dashboard as an app
 
@@ -166,8 +166,9 @@ python tools/devloop.py onboard loop full --set review=self --apply  # your own:
 Each `--set step=value` changes one step: `lints`, `triage`, `untangle`, `learn`, `docs`, `last_review` and `tests`
 take `on` or `off`; `review` takes `panel` (yours plus a second model's, the default), `self` (yours only) or `off`.
 Lints only, for example, is `onboard loop full --set review=off --set triage=off --set untangle=off --set learn=off
---set docs=off --set last_review=off --set tests=off`. The setup wizard (`onboard --wizard`) asks for the
-preset too; Enter keeps the current loop, custom steps included. The session status shows a `loop:` line whenever the loop
+--set docs=off --set last_review=off --set tests=off`. The dashboard's Machine view
+has the same choices under "Your loop": it shows the exact change first, then writes it when you press "Apply this
+change". The setup wizard (`onboard --wizard`) asks for the preset too; Enter keeps the current loop, custom steps included. The session status shows a `loop:` line whenever the loop
 is not the full one. Off steps get no receipt and the commit queue stops asking for them. An invalid setting runs the
 full loop. Assistants never change the setting themselves. Registered gates and a task's evidence policy keep every
 step, check and review they require.
