@@ -310,7 +310,7 @@ function nowView(){
   ];
 }
 function projectView(p){
-  const g=byState(p),tabs=[['tasks','Tasks'],['plan','Plan'],['goals','Goals'],...(p.upkeep.length?[['tidy','Housekeeping']]:[]),...(EMBED?[]:[['handoff','Handoff'],['log','Log'],['decisions','Decisions']])];
+  const g=byState(p),tabs=[['tasks','Tasks'],['plan','Plan'],['goals','Goals'],...(p.upkeep.length?[['tidy','Housekeeping']]:[]),...(p.code&&(p.code.error||p.code.now.files)?[['code','Code']]:[]),...(EMBED?[]:[['handoff','Handoff'],['log','Log'],['decisions','Decisions']])];
   if(!tabs.some(t=>t[0]===ui.tab))ui.tab='tasks';
   const total=Object.keys(p.tasks).length-g.dropped.length;
   return [
@@ -321,8 +321,26 @@ function projectView(p){
     p.problems.map(x=>h('p.you',{},x)),
     Object.entries(p.clashes).map(([r,ts])=>h('p.dim',{},'Only one of '+ts.join(', ')+' can run at a time: they share '+r+'.')),
     h('div.tabs',{role:'tablist'},tabs.map(([k,l])=>h('button',{role:'tab','aria-selected':String(ui.tab===k),'data-k':'tab:'+k,on:{click:()=>{ui.tab=k;render(true);}}},l))),
-    ui.tab==='tasks'?tasksTab(p):ui.tab==='plan'?planTab(p):ui.tab==='goals'?goalsTab(p):ui.tab==='tidy'?h('div.rows',{style:'margin-top:18px'},p.upkeep.map(u=>flat('waiting',u))):notesTab(p),
+    ui.tab==='tasks'?tasksTab(p):ui.tab==='plan'?planTab(p):ui.tab==='goals'?goalsTab(p):ui.tab==='tidy'?h('div.rows',{style:'margin-top:18px'},p.upkeep.map(u=>flat('waiting',u))):ui.tab==='code'?codeTab(p.code):notesTab(p),
   ];
+}
+function codeTab(c){
+  if(c.error)return h('p.you',{style:'margin-top:18px'},'The code scan failed: '+c.error);
+  const n=c.now,row=(label,k,what)=>[label,[String(n[k]),h('div.where',{},what)]];
+  const d=(x,k)=>x.before[k]===x.after[k]?String(x.after[k]):x.before[k]+' to '+x.after[k];
+  const worse=x=>['eager_cycles','cycles','hidden'].some(k=>x.after[k]>x.before[k]);
+  return h('div',{style:'margin-top:18px'},
+    h('p.dim',{},plural(n.files,'Python file')+' with '+plural(n.edges,'import')+' between them. These point review at likely trouble; they are not a score.'),
+    kv([row('Cycles at startup','eager_cycles','files that import each other as they load: break these first'),
+      row('All import cycles','cycles','also counting imports made inside a function'),
+      row('Hidden links','hidden','files that keep changing together without importing each other'),
+      row('Needless links','needless','imports between files that seldom change together'),
+      row('Volatile imports','volatile','a file importing one that changes far more often'),
+      n.errors?row('Scan problems','errors','files the scan could not read'):null]),
+    h('h2',{},'Recent untangle passes'),
+    c.passes.length?kv(c.passes.slice().reverse().map(x=>[when(x.t),h('span',{class:worse(x)?'you':''},
+      'cycles at startup '+d(x,'eager_cycles')+', all cycles '+d(x,'cycles')+', hidden links '+d(x,'hidden')+', imports '+d(x,'edges'))]))
+      :h('p.dim',{},'None recorded yet. Each untangle receipt records these counts for the last commit and for the change.'));
 }
 function tasksTab(p){
   const list=h('div');

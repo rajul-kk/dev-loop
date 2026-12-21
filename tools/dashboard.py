@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import agents
+import codegraph
 import dispatch
 import eventlog
 import flags
@@ -33,6 +34,7 @@ import handoffs
 import launch
 import loop
 import onboard
+import receipts
 import services
 import slots
 import stackconfig
@@ -230,6 +232,24 @@ def alerts(snap):
     return out
 
 
+def code_health(path, cache):
+    """A git project's code-graph counts (rescanned when its commit or Python files change) and last untangle passes."""
+    path = Path(path).resolve()
+    if not (path / ".git").exists():
+        return None
+    try:
+        head = codegraph.git(path, "rev-parse", "--verify", "HEAD").strip()
+    except subprocess.CalledProcessError:                   # no commit yet
+        return None
+    key = (head, tuple((f, s.st_mtime_ns, s.st_size) for f in codegraph.py_files(path) for s in [(path / f).stat()]))
+    if cache.get(path, (None,))[0] != key:
+        cache[path] = (key, codegraph.counts(path))
+    passes = [{"t": r["t"], **r["graph"]} for r in eventlog.tail(0, receipts.LOG, tail_bytes=1 << 22)
+              if r.get("job") == "receipt" and r.get("event") == "untangle" and r.get("repo") == str(path)
+              and "before" in r.get("graph", {})]
+    return {"now": cache[path][1], "passes": passes[-5:]}
+
+
 def _guarded(errors, name, fn, default):
     """fn(), or `default` with the error recorded under `name`, so one bad source leaves the rest of the view."""
     try:
@@ -242,10 +262,11 @@ def _guarded(errors, name, fn, default):
 class State:
     """Snapshots: task files are read on every call, slow machine discovery is cached and renewed behind it."""
 
-    def __init__(self, tasks_path=None):
+    def __init__(self, tasks_path=None, scan_code=True):
         self.tasks_path = tasks_path or stackconfig.CFG["tasks"]
         self._lock, self._busy, self._slow = threading.Lock(), False, None
         self._events = (None, [])
+        self._scan, self._code, self._code_lock, self._code_cache = scan_code, {}, threading.Lock(), {}
 
     def events(self):
         """The event log's tail, read again only when the file has changed (each poll would read a megabyte)."""
@@ -278,6 +299,21 @@ class State:
             "learning": _guarded(errors, "learning", learning_view, None),
             "t3": t3_threads(),
         })
+        if self._scan and self._code_lock.acquire(blocking=False):
+            threading.Thread(target=self._scan_code, args=(self._slow[1]["project_paths"],), daemon=True).start()
+
+    def _scan_code(self, paths):
+        """Each project's code health, off the request path (a scan takes seconds), one scan at a time."""
+        try:
+            out = {}
+            for p in paths:
+                try:
+                    out[p] = code_health(p, self._code_cache)
+                except Exception as exc:  # noqa: BLE001
+                    out[p] = {"error": f"{type(exc).__name__}: {exc}"}
+            self._code = out
+        finally:
+            self._code_lock.release()
 
     def _renew(self):
         try:
@@ -315,7 +351,7 @@ class State:
     def snapshot(self, refresh=False):
         slow = self.slow(refresh)
         errors, now = dict(slow["errors"]), datetime.now()
-        projects = [project_view(p) for p in slow["project_paths"]]
+        projects = [{**project_view(p), "code": self._code.get(p)} for p in slow["project_paths"]]
         graphs = [Path(p["path"]) / "tasks.json" for p in projects if p["tasks"] or "error" in p]
         ratios = {c: m for c, (_, m) in (slow["learning"] or {}).get("timing", {}).items()}
         claimed = {t["claim"]["agent"].split(":")[-1][:8] for p in projects for t in p["tasks"].values() if t["claim"]}
@@ -578,7 +614,7 @@ def main(argv=None):
     if a.shortcut:
         print(f"added {add_shortcut()}")
         return 0
-    state = State(a.tasks)
+    state = State(a.tasks, scan_code=not a.once)
     if a.once:
         print(json.dumps(state.snapshot(), indent=2, allow_nan=False, default=str))
         return 0

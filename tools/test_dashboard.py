@@ -245,6 +245,32 @@ def test_commits_match_the_task_id_as_a_whole_word(tmp_path):
     assert sorted(c["subject"] for c in dashboard.commits(tmp_path, "a1")) == ["feat: a1 first", "fix(a1): second"]
 
 
+def test_code_health_rescans_only_on_change_and_lists_untangle_passes(tmp_path, monkeypatch):
+    def git(*a):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                       capture_output=True)
+    git("init", "-q")
+    (tmp_path / "a.py").write_text("import b\n")
+    (tmp_path / "b.py").write_text("X = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "init")
+    real, scans = dashboard.codegraph.counts, []
+    monkeypatch.setattr(dashboard.codegraph, "counts", lambda r, ref=None: scans.append(ref) or real(r, ref))
+    monkeypatch.setattr(dashboard.receipts, "LOG", tmp_path / "receipts.jsonl")
+    cache = {}
+    first = dashboard.code_health(tmp_path, cache)
+    assert first["now"]["files"] == 2 and first["now"]["edges"] == 1 and first["passes"] == []
+    assert dashboard.code_health(tmp_path, cache) == first and scans == [None]
+    (tmp_path / "b.py").write_text("import a\n")                    # a <-> b: a cycle at startup
+    assert dashboard.code_health(tmp_path, cache)["now"]["eager_cycles"] == 1 and scans == [None, None]
+    dashboard.receipts.record("untangle", tmp_path, ["b.py"], log=dashboard.receipts.LOG)
+    [p] = dashboard.code_health(tmp_path, cache)["passes"]
+    assert (p["before"]["eager_cycles"], p["after"]["eager_cycles"]) == (0, 1)
+    assert dashboard.code_health(tmp_path / "missing", cache) is None
+    subprocess.run(["git", "init", "-q", str(tmp_path / "fresh")], check=True)
+    assert dashboard.code_health(tmp_path / "fresh", cache) is None                 # no commit yet: no tab
+
+
 def test_timeline_marks_failures_results_and_late_jobs():
     now = datetime(2026, 1, 2, 12, 0)
     events = [{"t": "2026-01-01T09:00:00", "job": "old", "event": "end", "rc": "1"},
