@@ -3,7 +3,7 @@
 The refactor itself follows the `untangle-codebase` skill (third-party, installed separately; any refactor skill
 that removes hidden and needless links can stand in). In this loop:
 
-- This is devloop step 4 and is mandatory: no commit before it has run on the code the change touched plus whatever
+- This is devloop step 4 and is mandatory unless the owner's loop turns it off (a gate's own pass stays): no commit before it has run on the code the change touched plus whatever
   that links to. A new repo's first run covers the whole codebase as a goal of its own.
 - **One pass per gate** over the code the gate touched (its folder plus the package or scripts it changed or
   calls), logged with the gate id, before the gate's commits.

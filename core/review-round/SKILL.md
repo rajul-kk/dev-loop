@@ -8,18 +8,19 @@ description: One dev-loop review round - my own /code-review (plus a lean review
 The agent registry names the second reviewer and the triage agent (`devloop.py agents for reviewer`, `for triage`);
 `orchestration` says how to reach them.
 
-## 1. Reviews (every round: mine plus one by a model that did not write the work, or the solo pass)
+## 1. Reviews (every round the owner's loop keeps: `panel`, the default, is mine plus one by a model that did not write the work, or the solo pass; `self` is mine only; `off` skips the round)
 
 - **Mine:** `/code-review medium <paths> --max-findings 5`, asking only for findings that would make a run,
   verdict or written claim wrong, with already-decided skips listed. Name each new untracked file as a whole-file
   target (a diff review misses them) and read the coverage line before any receipt. Plus `/ponytail-review
   <paths>` on every code change; its findings are triaged like any others.
-- **Second model:** a fresh review with a full brief (`orchestration`) every round, re-checks and claim checks too.
+- **Second model** (`panel`): a fresh review with a full brief (`orchestration`) every round, re-checks and claim checks too.
 - **No second model** (the registry has no reviewer, or none answers): a separate self-review pass in fresh context where the harness allows (a
   subagent or new session given only the diff and the brief), reading callers and tests, not just the diff.
   Recorded as "self-review only", never called independent; owner decisions still wait for the owner. Wherever
   this skill or `devloop` says "second model", the solo pass stands in.
-- **First-pass triage** (if the registry has a triage agent): it labels the combined findings; I confirm or change each.
+- **First-pass triage** (if `agents for triage` names one; the owner's loop can turn it off, and then I label every
+  finding myself): it labels the combined findings; I confirm or change each.
 - The same pass checks the quality bars (below) and the lints (`memlint.py lints`, the topic files the change
   touches, the architecture lints); each bar and lint hit is a table row.
 
@@ -56,7 +57,9 @@ or should the incident id from `learn.py finding` (devloop steps 3 and 5).
 
 ## 4. Last review (devloop step 7)
 
-`/code-review low` or a focused re-read of the fixes, plus a second-model re-check. A diff holding a README,
+`/code-review low` or a focused re-read of the fixes, plus a second-model re-check when `review` is `panel` (the
+owner's loop: `review` sets how step 3 runs and whether this re-check uses a second model; `last_review` turns
+this step on or off). A diff holding a README,
 report, write-up or doc edited at devloop step 6 gets the **claim check**: every number and cause cites the output
 it came from, or is marked unverified, or goes.
 

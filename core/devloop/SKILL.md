@@ -77,7 +77,14 @@ the one that governs a step before acting, and before reporting done check the w
   quota compute beyond approved runs, deleting their files, changes to their setup. While the status block shows AWAY
   for my scope, `orchestration-ext` says which of these I may decide and where the rest go.
 
-## The loop (every change; no step skipped or shortened; the report says which ran)
+## The loop (every change; no step the owner's loop leaves on is skipped or shortened; the report says which ran)
+
+**The owner's loop** (`loop` in `~/.devstack.json`, set with `onboard.py loop <full|no-triage> [--set step=value]`;
+the status block prints a `loop:` line unless it is the full loop) can turn steps off: `lints` (0), `review` (3:
+`panel`, `self` or `off`), `triage` (within 3), `untangle` (4), `learn` (5), `docs` (6), `last_review` (7), `tests`
+(8). An off step is skipped, gets no receipt, and the report lists it as off by the owner's loop. Only the owner
+changes it: I never edit it, or ask for it, to get past a step. A gate (`gate`) and a task's evidence policy keep
+every step, check and review they require, whatever the loop says.
 
 | # | Step | Skill |
 |---|---|---|
@@ -85,7 +92,7 @@ the one that governs a step before acting, and before reporting done check the w
 | 1 | Plan: restate it. Designing a gate, registration, dry run, task or module: read the architecture lints in full and write "Lints checked: A.." with what the design does about each | `gate` for gates |
 | 2 | Write the code with tests under **ponytail** (below). **Comments minimal** (owner, 6 Dec 2026; lint L145): a one-line docstring (plus usage for scripts), a comment only where the code can't say why; no history, dates or review narration. `hooks.py comment-check` flags breaks after each edit: fix them before moving on. **A bug fix starts with a failing reproduction**, seen failing before and passing after; none possible: say why | `devloop` |
 | 3 | Review round. **Accept a finding only if its failure is reachable** by real callers and inputs; "a caller could pass X" for a script nobody calls that way, or a pinned record's impossible schema, is declined in one ledger line, so reviews don't grow speculative guards (owner, 5 Dec 2026). Each fixed blocker or should is recorded: `learn.py finding <repo> <blocker\|should> "<what>" <Lnn\|new>` (the lint that should have caught it, or `new`) | `review-round` (other agents: `orchestration`) |
-| 4 | Fix and untangle (mandatory; one pass per gate over the code it touched; rules in `untangle.md` beside this file) | `untangle-codebase` |
+| 4 | Fix and untangle (mandatory unless the owner's loop turns `untangle` off; one pass per gate over the code it touched; rules in `untangle.md` beside this file) | `untangle-codebase` |
 | 5 | Learn (not done while an incident is open): for each incident in `learn.py open` (review findings, failed jobs and FAIL verdicts the status scan picked up), write or widen the lint first, then `learn.py decide <id> lint\|widened\|missed <Lnn>`, or `decide <id> none "<why>"` (a real negative result, a typo). New lints go in their topic file or the architecture lints with origin and `Predicted: ...; observed: ...`, id from `memlint.py next L\|A`; widen one before adding one. Once per gate: `learn.py report` (each lint under "make a check" gets a hook, test or script and an "Enforced by"; job estimates use its actual/expected ratios) and `memlint.py prune` (merge duplicates, `retire <id> "<why>"`) | `devloop` |
 | 6 | Docs update: every document the change makes stale is fixed in the same change (`docs-update.md` beside this file); record "Docs updated: ..." or "Docs: none stale, checked ..." | `devloop` |
 | 7 | Last review, with the claim check on any doc edited at step 6 | `review-round` |
