@@ -27,6 +27,7 @@ the behaviour.
 | `memlint.py` | drift checks for memory files and the lint lists; ranks the lints that fit given files |
 | `learn.py` | the learning log: incidents, what each taught, lint hits, job timing |
 | `resume.py` | keeps claims in step with their sessions and resumes a session gone idle with work left |
+| `bench.py` | is the working tree faster than a commit, with the same output, no more memory and no new tangles |
 | `quality.py`, `buildreport.py`, `boundaries.py` | advisory baseline, shared report checks and import rules |
 | `codegraph.py` | import graph and git co-change for untangle |
 | `skillcheck.py` | the skills folder is complete and linked into every harness |
@@ -308,6 +309,33 @@ are outside the model. Each invocation reads the current files. `counts(repo, re
 imports and each kind of link for a commit or the working tree, resolving imports the default way (packages, and
 scripts beside each other); pass `--roots` to the CLI to see links between script folders.
 
+## bench.py
+
+`python bench.py <name>`, from anywhere in a repo, runs a benchmark named in the `bench.json` at its root on a commit
+(`--against`, default `HEAD`; `--base DIR` for a checkout you prepared) and on the working tree. `bench.json` holds
+`{"<name>": {"cmd": [...], "setup": [...], "outputs": [...]}}`; only `cmd` is needed. The commit is checked out into a
+temporary shared clone, so the working tree and the repo's worktree list are never touched. Untracked files and
+installed dependencies are not in that copy: use `setup` or `--base`.
+
+Each side runs once to warm up, then `--repeats` times (default 7, at least 5) turn about. The numbers are medians. A
+change is the median difference between the two runs of a round, so a busy spell that slows both cancels out, and
+counts only beyond three standard errors plus 1% of the baseline (resampled from 167 timed pairs of identical code: a
+wrong `faster` in 0.4% of comparisons at 7 repeats, 0.8% at 5). Time is wall time, start-up
+included; memory is the whole process tree on Windows and the largest process elsewhere (`launch.run_measured`).
+
+| Verdict | Meaning |
+|---|---|
+| `faster` | less time, and none of the below: the only result to keep |
+| `no change` | any difference in time is within the noise |
+| `slower`, `more memory` | worse by more than the noise |
+| `output changed` | the `outputs` files (or, with none named, what the command printed) differ from the baseline's |
+| `unstable output` | the baseline's own runs differ, so nothing can be compared |
+| `more tangled` | more import cycles or hidden links between Python files (`codegraph.counts`) |
+
+It exits 0 on `faster` and `no change`, 1 otherwise, and logs a `bench` event that the dashboard's Code tab lists.
+A run that fails, or doesn't write a named output, stops it with that run's last output. The rules for when to run it
+and how to climb are in `core/devloop/speed.md`.
+
 ## quality.py
 
 From the checkout, `python -B tools/devloop.py quality . HEAD tools/quality.json ../comparison.json` writes a new
@@ -415,7 +443,7 @@ adds a second row.
 The snapshot also carries each project's waves, stuck tasks and loose ends (`upkeep`), the last 24 hours of jobs from
 the event log and slot holders (a holder past its expected minutes, stretched by its class's measured ratio but never
 shrunk, is overdue), the learning numbers with eight weekly counts, each git project's `code` (its `codegraph.counts`, scanned in the
-background and again only when its commit or Python files change, and its last five untangle receipts' counts; `--once` leaves it out),
+background and again only when its commit or Python files change, and its last five untangle receipts' counts and five speed checks; `--once` leaves it out),
 the T3 Code threads behind claims (read from
 T3's own database, read-only; anything unexpected there gives none) and `alerts`, the ids the page turns into desktop
 notifications while it is open. The page remembers the ids it has shown in `localStorage`, so it alerts only on new
