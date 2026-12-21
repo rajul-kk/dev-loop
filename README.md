@@ -146,6 +146,31 @@ When you run `python tools/devloop.py onboard` in a terminal (or say `use devloo
    - `"budgets"` sets warn-only usage limits over rolling windows (for example `runs:10:7d:0.8`). Warnings appear once `orchestration-ext` is enabled for the project.
 4. **Safety toggles**: e.g. `block_hand_pushes` to prevent accidental manual pushes.
 
+### Choosing your own loop
+
+By default every change runs the whole loop: lints, a review round (your assistant's review, a second model's
+review and a triage agent's first pass), cleanup, lessons, docs, a last review and tests. The `"loop"` key turns
+steps off. Two presets come ready:
+
+| Preset | What runs |
+|---|---|
+| `full` (the default) | everything |
+| `no-triage` | everything except the triage agent's first pass; the assistant labels each finding itself |
+
+```bash
+python tools/devloop.py onboard loop no-triage                       # preview
+python tools/devloop.py onboard loop no-triage --apply               # write it
+python tools/devloop.py onboard loop full --set review=self --apply  # your own: one review, no second model
+```
+
+Each `--set step=value` changes one step: `lints`, `triage`, `untangle`, `learn`, `docs`, `last_review` and `tests`
+take `on` or `off`; `review` takes `panel` (yours plus a second model's, the default), `self` (yours only) or `off`.
+Lints only, for example, is `onboard loop full --set review=off --set triage=off --set untangle=off --set learn=off
+--set docs=off --set last_review=off --set tests=off`. The session status shows a `loop:` line whenever the loop
+is not the full one. Off steps get no receipt and the commit queue stops asking for them. An invalid setting runs the
+full loop. Assistants never change the setting themselves. Registered gates and a task's evidence policy keep every
+step, check and review they require.
+
 Every `onboard` subcommand prints a diff and writes **nothing** until you pass `--apply`. Each applied write takes a file lock, saves a timestamped backup, writes atomically, and records a SHA-256 rollback file beside the event log (`devloop.py onboard rollback <record.json>` refuses to overwrite edits made afterward).
 
 ## Project files (plain text, kept in your project folder)
@@ -207,7 +232,7 @@ All tools run through `python tools/devloop.py`:
 |---|---|
 | `devloop.py status [--tasks <file>] [--json]` | Show flags, ready/running tasks, jobs, RAM/disk, services, handoffs, memory/skill checks, and learning summary. |
 | `devloop.py detect [--roots DIR ...] [--json]` | Read-only scan of config, machine resources, installed tools, projects, and active sessions. |
-| `devloop.py onboard [--wizard \| status \| preset \| limits \| enroll-agent \| enroll-project \| rollback]` | Preview-first setup and configuration management. |
+| `devloop.py onboard [--wizard \| status \| preset \| loop \| limits \| enroll-agent \| enroll-project \| rollback]` | Preview-first setup and configuration management. |
 | `devloop.py dashboard [--port 8765] [--no-open \| --app \| --once \| --shortcut]` | Start the local web UI (`127.0.0.1`), open it as an app window, print one JSON snapshot, or add a Start menu entry. |
 | `devloop.py plan \| next \| claim \| renew \| release \| done` | Task-graph operations on the nearest `tasks.json` above the current directory. |
 | `devloop.py pause \| unpause \| flags` | Owner-only standing flags with scope and optional expiry. |

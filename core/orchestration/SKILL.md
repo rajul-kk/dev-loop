@@ -69,7 +69,7 @@ first. The main agent is the only one that commits; the others write files and r
 | Role | Does | Never |
 |---|---|---|
 | main agent | plans, writes, triages, decides, commits | hands off triage decisions or owner questions |
-| `reviewer` (a model that did not write the work); `writer` for delegated work | a review every round; bounded work (drafts, dry scripts, diagnoses, write-ups) | commits, stages, pushes |
+| `reviewer` (a model that did not write the work); `writer` for delegated work | a review every `panel` round; bounded work (drafts, dry scripts, diagnoses, write-ups) | commits, stages, pushes |
 | `triage` (optional) | labels each round's findings with evidence and the smallest fix; may own part of the code by file | edits files it does not own without saying so |
 | `search` | one narrow question with the answer's expected form | writing, review or decisions |
 
@@ -111,7 +111,8 @@ Reply with: a table (id, file:line, finding, evidence, severity, smallest fix), 
 Finally run: <the line handoffs send printed>
 ```
 
-After: work another agent wrote goes through the whole loop, with a fresh review by a model that did not write it.
+After: work another agent wrote goes through the owner's loop (every step it keeps), and any review in it is by a
+model that did not write the work.
 Plans: the triage agent may propose or scan; work goes ahead only where the main agent and it agree; bars stay the
 owner's, except delegated bars (`gate` step 4). Tally each handoff in `context.md`: task, agent, outcome, findings
 confirmed/declined, rework.

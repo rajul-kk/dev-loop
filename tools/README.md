@@ -220,7 +220,9 @@ once with `services start <name>`. Names other than letters, digits, `_`, `.` an
 A receipt is an event-log line with `job: "receipt"`, `event: <step>`, `repo` and `blobs: {path: git blob hash}`
 (plus `skip: reason` when the owner skipped the step). Only receipts from the last `WINDOW_DAYS` (3) count. Each
 path needs `review` and `untangle` receipts (any content) and a `last-review` receipt for the exact blob being
-queued, so an edit after the last review is unreceipted; a skip counts for its step. The commit queue warns on gaps.
+queued, so an edit after the last review is unreceipted; a skip counts for its step. A step the owner's loop turns
+off (`stackconfig.loop_steps`: `review: off`, `untangle: false`, `last_review: false`) needs no receipt. The commit
+queue warns on gaps.
 
 ## memlint.py
 
@@ -376,10 +378,11 @@ links, and `stackconfig` takes `skills_dir` from where the tools sit when that f
 `onboard.py` (`devloop.py onboard`, `devloop.py detect`) is preview-first: it detects config, machine resources,
 tools, harnesses, projects and active threads without mutating files or reading secrets. Presets (`autonomy`:
 `supervised`, `balanced`, `autonomous`) map onto `stop_nudges`, `resume_idle_min` and `resume_max_per_day` while
-preserving custom overrides unless `--force-preset` is given. `enroll-agent`, `unenroll-agent`, `enroll-project`,
+preserving custom overrides unless `--force-preset` is given. `loop <full|no-triage> [--set step=value]` sets the
+owner's loop (`loop` key, checked by `stackconfig.loop_steps`). `enroll-agent`, `unenroll-agent`, `enroll-project`,
 `unenroll-project` and `limits` validate changes and write only on `--apply` under `<config>.lock`, backing up the
 old file and writing a digest-checked rollback record beside the event log (`onboard rollback <record>` spares edits
-made since apply). Default `autonomy` (`""`) and `resources` (`{}`) are omitted on write for older-release
+made since apply). Default `autonomy` (`""`), `resources` (`{}`) and `loop` (`{}`) are omitted on write for older-release
 compatibility. Running `onboard` in a terminal (or `--wizard`) opens the stdlib prompt wizard, defaulting to No.
 
 `dashboard.py` (`devloop.py dashboard [--port 8765] [--tasks <tasks.json>] [--no-open | --app | --once | --shortcut]`)
@@ -422,6 +425,8 @@ an answer typed there goes to the thread as a message instead of to the records.
 ## stackconfig.py and stalelock.py
 
 `stackconfig` reads `~/.devstack.json` (or `$DEVSTACK_CONFIG`) over defaults under the home folder; unknown keys
-are an error, so a typo can't fall back to a default silently. `stalelock` holds OS file locks (`taskgraph.locked`, services) and,
+are an error, so a typo can't fall back to a default silently. `loop_steps` resolves the owner's `loop` (a preset
+from `LOOP_PRESETS` plus step overrides) over the full loop; an invalid value gets the full loop, and `strict`
+raises instead (onboarding's check). `agents for triage` returns no one while `triage` is off. `stalelock` holds OS file locks (`taskgraph.locked`, services) and,
 for the slot directories, renames a stale lock to a unique name before deleting it, so only one waiter wins, and puts it back
 if a live holder took it meanwhile.
