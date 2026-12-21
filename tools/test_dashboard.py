@@ -1,11 +1,16 @@
-"""Tests for the read-only dashboard server (dashboard.py) and the MCP server that shows the same page (mcp_server.py)."""
+"""Tests for the dashboard server (dashboard.py) and the MCP server that shows the same page (mcp_server.py)."""
 import json
+import sqlite3
+import subprocess
 import threading
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 
 import dashboard
+import eventlog
+import flags
 import learn
 import loop
 import mcp_server
@@ -37,12 +42,18 @@ def graph(tmp_path, monkeypatch):
     monkeypatch.setattr(dashboard.onboard.resume, "graphs", lambda now=None: [path])
     monkeypatch.setattr(dashboard.onboard.resume, "transcripts", lambda prefix="": [])
     monkeypatch.setattr(loop, "TASKS", str(path))
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "events.jsonl")
+    monkeypatch.setattr(dashboard, "t3_threads", lambda: {"env": "E", "threads": {
+        "1": {"id": "T1", "title": "holder"}, "zz": {"id": "T2", "title": "other"}}})
     return path
+
+
+TOKEN = "test-token"
 
 
 @contextmanager
 def serving(graph):
-    server = dashboard.Server(("127.0.0.1", 0), dashboard.make_handler(dashboard.State(str(graph))))
+    server = dashboard.Server(("127.0.0.1", 0), dashboard.make_handler(dashboard.State(str(graph)), TOKEN))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -56,13 +67,15 @@ def serving(graph):
 @pytest.fixture
 def get(graph):
     with serving(graph) as port:
-        def request(path, method="GET", headers=None):
-            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers=headers or {})
+        def request(path, method="GET", headers=None, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers=headers or {},
+                                         data=None if body is None else json.dumps(body).encode())
             try:
                 with urllib.request.urlopen(req) as r:
                     return r.status, r.headers, r.read().decode("utf-8")
             except urllib.error.HTTPError as exc:
                 return exc.code, exc.headers, exc.read().decode("utf-8")
+        request.origin = f"http://127.0.0.1:{port}"
         yield request
 
 
@@ -76,6 +89,10 @@ def test_dashboard_snapshot_has_no_secrets_or_side_effects(graph, get):
     assert {k: t["state"] for k, t in project["tasks"].items()} == {
         "a": "you", "b": "waiting", "c": "running", "d": "ready", "e": "done"}
     assert "pick option A" in snap["inbox"]["decisions"][0]["text"]
+    assert snap["t3"] == {"env": "E", "threads": {"1": {"id": "T1", "title": "holder"}}}
+    assert project["waves"] == [["a", "c", "d"], ["b"]] and project["stuck"] == []
+    assert {"Question from proj: pick option A", "proj: a is waiting for you"} <= {
+        a["text"] for a in snap["alerts"]}
     assert (learn.LOG.read_text(encoding="utf-8") if learn.LOG.exists() else None) == learn_before
 
 
@@ -88,7 +105,7 @@ def test_dashboard_shows_task_edits_at_once_and_unchanged_data_as_304(graph, get
 
 
 def test_dashboard_page_inlines_the_snapshot_safely(get):
-    assert 'id="boot">null</script>' in get("/")[2]
+    assert 'id="boot">null</script>' in get("/")[2] and f'content="{TOKEN}"' in get("/")[2]
     get("/api/snapshot")
     body = get("/")[2]
     assert r"do \u003c/script>" in body and "do </script>" not in body
@@ -154,5 +171,130 @@ def test_mcp_server_shows_the_page_and_tells_the_model_little(graph):
     text = got[3]["result"]["content"][0]["text"]
     assert "proj: needs the user: a; running: c; ready: d" in text and len(text) < 500
     page = got[4]["result"]["contents"][0]
-    assert page["mimeType"] == mcp_server.MIME and 'id="boot">{' in page["text"]
+    assert page["mimeType"] == mcp_server.MIME and 'id="boot">{' in page["text"] and 'devloop-token" content=""' in page["text"]
     assert "error" in got[5] and "error" in got[6]
+
+
+def post(get, path, body, **headers):
+    """A POST as the served page sends it; keyword headers override."""
+    sent = {"Content-Type": "application/json", "X-Devloop-Token": TOKEN, "Origin": get.origin,
+            **{k.replace("_", "-"): v for k, v in headers.items()}}
+    return get(path, "POST", {k: v for k, v in sent.items() if v is not None}, body)
+
+
+def test_dashboard_answer_records_a_decision_and_clears_the_question(graph, get):
+    project, ask = graph.parent.resolve().as_posix(), {"question": "pick option A", "answer": "A | because cheap"}
+    for bad in ({"X_Devloop_Token": None}, {"X_Devloop_Token": "wrong"}, {"Origin": "http://evil.example"},
+                {"Content_Type": "text/plain"}):
+        assert post(get, "/api/answer", {"project": project, **ask}, **bad)[0] == 403
+    assert not (graph.parent / "decisions.md").exists()
+    assert post(get, "/api/answer", {"project": "../../etc", **ask})[0] == 400
+    assert post(get, "/api/answer", {"project": project, "question": "pick option A", "answer": " "})[0] == 400
+    code, _, raw = post(get, "/api/answer", {"project": project, **ask})
+    assert code == 200 and json.loads(raw) == {"decision": "D1"}
+    rows = (graph.parent / "decisions.md").read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "# Decisions" and rows[-1].startswith("| D1 |") and "A \\| because cheap" in rows[-1]
+    assert (graph.parent / "handoff.md").read_text(encoding="utf-8") == "Body line\n"
+    assert post(get, "/api/answer", {"project": project, **ask})[0] == 409
+    assert json.loads(get("/api/snapshot")[2])["inbox"]["decisions"] == []
+    assert get("/api/answer", "PUT")[0] == 405
+
+
+def test_dashboard_quiet_switch_turns_every_alert_off_and_on(get):
+    assert post(get, "/api/quiet", {"on": True})[0] == 200
+    assert flags.get("quiet") and json.loads(get("/api/snapshot")[2])["quiet"] is True
+    assert post(get, "/api/quiet", {"on": False})[0] == 200
+    assert flags.get("quiet") is None and json.loads(get("/api/snapshot")[2])["quiet"] is False
+    assert post(get, "/api/quiet", {"on": True}, X_Devloop_Token=None)[0] == 403 and flags.get("quiet") is None
+
+
+def test_dashboard_trail_gathers_events_decisions_and_log_lines(graph, get):
+    project = graph.parent.resolve().as_posix()
+    (graph.parent / "decisions.md").write_text("| D1 | x | owner | do d first | | | - |\n| D2 | about dd |\n",
+                                                encoding="utf-8")
+    (graph.parent / "context.md").write_text("- started d\n- odd line\n", encoding="utf-8")
+    eventlog.emit("taskgraph", "claimed", task="d", tasks=str(graph))
+    eventlog.emit("D-run", "end", rc=0)
+    eventlog.emit("dd", "end", rc=0)
+    t = json.loads(get(f"/api/trail?project={project}&task=d")[2])
+    assert [e["job"] for e in t["events"]] == ["taskgraph", "D-run"]
+    assert t["decisions"] == ["| D1 | x | owner | do d first | | | - |"] and t["log"] == ["- started d"]
+    assert get(f"/api/trail?project={project}&task=nope")[0] == 400
+
+
+def test_answer_rows_stay_inside_the_decisions_table(graph):
+    state, dec = dashboard.State(str(graph)), graph.parent / "decisions.md"
+    project = graph.parent.resolve().as_posix()
+    dec.write_text(dashboard.DECISIONS_HEAD + "| D4 | x | y | z | w | v | - |\n\n## Notes\nkeep me\n", encoding="utf-8")
+    assert state.answer(project, "pick option A", "B") == {"decision": "D5"}
+    lines = dec.read_text(encoding="utf-8").splitlines()
+    assert lines[4].startswith("| D4 |") and lines[5].startswith("| D5 |") and lines[-2:] == ["## Notes", "keep me"]
+    dec.write_text("Some notes\n", encoding="utf-8")
+    (graph.parent / "handoff.md").write_text("Owner: pick option A\n", encoding="utf-8")
+    state.answer(project, "pick option A", "C")
+    assert dec.read_text(encoding="utf-8").splitlines()[0] == "Some notes"
+    assert dec.read_text(encoding="utf-8").splitlines()[-1].startswith("| D1 |")
+
+
+def test_commits_match_the_task_id_as_a_whole_word(tmp_path):
+    def git(*a):
+        subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+    git("init", "-q")
+    for msg in ("feat: a1 first", "feat: a10 other", "fix(a1): second"):
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+    assert sorted(c["subject"] for c in dashboard.commits(tmp_path, "a1")) == ["feat: a1 first", "fix(a1): second"]
+
+
+def test_timeline_marks_failures_results_and_late_jobs():
+    now = datetime(2026, 1, 2, 12, 0)
+    events = [{"t": "2026-01-01T09:00:00", "job": "old", "event": "end", "rc": "1"},
+              {"t": "2026-01-02T08:00:00", "job": "a", "event": "started"},
+              {"t": "2026-01-02T09:00:00", "job": "a", "event": "end", "rc": "2"},
+              {"t": "2026-01-02T09:30:00", "job": "g", "event": "recorded", "verdict": "PASS"},
+              {"t": "2026-01-02T09:40:00", "job": "oom", "event": "failed", "reason": "oom"},
+              {"t": "2026-01-02T09:50:00", "job": "done", "event": "end", "rc": "0"},
+              {"t": "2026-01-02T07:59:00", "job": "dead", "event": "started"},
+              {"t": "2026-01-02T10:10:00", "job": "handoffs", "event": "failed", "id": "h1"},
+              {"t": "2026-01-02T10:00:00", "job": "taskgraph", "event": "done"}]
+    holders = [{"job": "slow", "start": "2026-01-02T11:00:00", "expected_min": 60, "cls": "medium"},
+               {"job": "quick", "start": "2026-01-02T11:30:00", "expected_min": 60, "cls": "light"},
+               {"job": "dead", "start": "2026-01-02T08:00:00", "expected_min": 5, "cls": "light", "stale": "process gone"},
+               {"job": "nopid", "start": "2026-01-02T09:00:00", "expected_min": 5, "cls": "light", "stale": "overdue"},
+               {"job": "done", "start": "2026-01-02T09:00:00", "expected_min": 5, "cls": "light"}]
+    runs = {r["job"]: r for r in dashboard.timeline(events, holders, now, {"medium": 1.5, "light": 0.1})}
+    assert sorted(runs) == ["a", "done", "g", "nopid", "oom", "quick", "slow"] and runs["nopid"]["state"] == "overdue"
+    assert runs["oom"]["state"] == "failed" and runs["done"]["state"] == "ok"
+    assert runs["a"]["state"] == "failed" and runs["a"]["start"] == "2026-01-02T08:00:00"
+    assert runs["g"]["state"] == "ok" and runs["g"]["verdict"] == "PASS"
+    assert runs["slow"]["state"] == "running" and runs["slow"]["due"] == "2026-01-02T12:30:00"
+    assert runs["quick"]["state"] == "running" and runs["quick"]["due"] == "2026-01-02T12:30:00"
+    assert dashboard.timeline([], holders[:1], now + timedelta(hours=1))[0]["state"] == "overdue"
+
+
+def test_upkeep_lists_loose_ends_in_the_records(tmp_path):
+    claim = {"agent": "x:1", "until": "2000-01-01T00:00:00+00:00", "attempt": "t"}
+    (tmp_path / "tasks.json").write_text(json.dumps({"tasks": {
+        "a": {"what": "x", "status": "todo", "claim": claim}, "b": {"what": "y", "status": "running"}},
+        "ambitions": {}}), encoding="utf-8")
+    (tmp_path / "context.md").write_text("- x\n" * 401, encoding="utf-8")
+    out = dashboard.project_view(tmp_path)["upkeep"]
+    assert len(out) == 3 and out[0].startswith("a") and "b is marked running but nobody holds it" in out[1]
+    assert "context.md has 401 lines" in out[2]
+
+
+def test_t3_threads_reads_session_titles_and_tolerates_no_database(tmp_path):
+    assert dashboard.t3_threads(tmp_path) == {}
+    (tmp_path / "environment-id").write_text("env1\n", encoding="utf-8")
+    con = sqlite3.connect(tmp_path / "statev2.sqlite")
+    con.executescript("""
+        CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, payload_json TEXT);
+        CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, deleted_at TEXT);
+        INSERT INTO orchestration_v2_projection_provider_threads VALUES
+          ('t1', '{"nativeThreadRef": {"nativeId": "abcdef1234"}}'), ('t2', '{"nativeThreadRef": {"nativeId": "gone9999"}}'),
+          ('t3', '{}');
+        INSERT INTO orchestration_v2_projection_threads VALUES ('t1', 'Live', NULL), ('t2', 'Gone', '2026'),
+          ('t3', 'No id', NULL);
+    """)
+    con.commit()
+    con.close()
+    assert dashboard.t3_threads(tmp_path) == {"env": "env1", "threads": {"abcdef12": {"id": "t1", "title": "Live"}}}
