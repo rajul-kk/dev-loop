@@ -259,17 +259,21 @@ def test_code_health_rescans_only_on_change_and_lists_untangle_passes(tmp_path, 
     monkeypatch.setattr(dashboard.codegraph, "counts", lambda r, ref=None: scans.append(ref) or real(r, ref))
     monkeypatch.setattr(dashboard.receipts, "LOG", tmp_path / "receipts.jsonl")
     cache = {}
-    first = dashboard.code_health(tmp_path, cache)
+    first = dashboard.code_health(tmp_path, cache, [])
     assert first["now"]["files"] == 2 and first["now"]["edges"] == 1 and first["passes"] == []
-    assert dashboard.code_health(tmp_path, cache) == first and scans == [None]
+    assert dashboard.code_health(tmp_path, cache, []) == first and scans == [None]
     (tmp_path / "b.py").write_text("import a\n")                    # a <-> b: a cycle at startup
-    assert dashboard.code_health(tmp_path, cache)["now"]["eager_cycles"] == 1 and scans == [None, None]
+    assert dashboard.code_health(tmp_path, cache, [])["now"]["eager_cycles"] == 1 and scans == [None, None]
     dashboard.receipts.record("untangle", tmp_path, ["b.py"], log=dashboard.receipts.LOG)
-    [p] = dashboard.code_health(tmp_path, cache)["passes"]
+    slow = {"before": 1.0, "after": 0.5, "change": -0.5, "noise": 0.1}
+    eventlog.emit("bench", "faster", name="load", repo=str(tmp_path.resolve()), against="HEAD", seconds=slow, peak_gb=None)
+    [s] = dashboard.code_health(tmp_path, cache, eventlog.tail(0))["speed"]
+    assert (s["name"], s["verdict"], s["seconds"]) == ("load", "faster", slow)
+    [p] = dashboard.code_health(tmp_path, cache, [])["passes"]
     assert (p["before"]["eager_cycles"], p["after"]["eager_cycles"]) == (0, 1)
-    assert dashboard.code_health(tmp_path / "missing", cache) is None
+    assert dashboard.code_health(tmp_path / "missing", cache, []) is None
     subprocess.run(["git", "init", "-q", str(tmp_path / "fresh")], check=True)
-    assert dashboard.code_health(tmp_path / "fresh", cache) is None                 # no commit yet: no tab
+    assert dashboard.code_health(tmp_path / "fresh", cache, []) is None                 # no commit yet: no tab
 
 
 def test_timeline_marks_failures_results_and_late_jobs():

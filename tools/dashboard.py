@@ -52,7 +52,7 @@ MANIFEST = {"name": "dev-loop", "short_name": "dev-loop", "id": "/", "start_url"
 FRESH_S, STALE_S = 30, 120
 IDLE_CHECK_S, IDLE_CHECKS = 30, 20
 T3_DATA = Path.home() / ".t3" / "userdata"
-BOOKKEEPING = ("services", "taskgraph", "resume", "inbox", "owner", "agents", "handoffs", "receipt", "stop-guard")  # event-log jobs that are not runs
+BOOKKEEPING = ("services", "taskgraph", "resume", "inbox", "owner", "agents", "handoffs", "receipt", "stop-guard", "bench")  # event-log jobs that are not runs
 STARTS = {"granted", "started"}
 DECISIONS_HEAD = "# Decisions\n\n| id | date | who | decision | why | evidence | supersedes |\n|---|---|---|---|---|---|---|\n"
 
@@ -234,8 +234,8 @@ def alerts(snap):
     return out
 
 
-def code_health(path, cache):
-    """A git project's code-graph counts (rescanned when its commit or Python files change) and last untangle passes."""
+def code_health(path, cache, events):
+    """A git project's code-graph counts (rescanned when its commit or Python files change), last untangle passes and speed checks."""
     path = Path(path).resolve()
     if not (path / ".git").exists():
         return None
@@ -249,7 +249,9 @@ def code_health(path, cache):
     passes = [{"t": r["t"], **r["graph"]} for r in eventlog.tail(0, receipts.LOG, tail_bytes=1 << 22)
               if r.get("job") == "receipt" and r.get("event") == "untangle" and r.get("repo") == str(path)
               and "before" in r.get("graph", {})]
-    return {"now": cache[path][1], "passes": passes[-5:]}
+    speed = [{"t": r["t"], "verdict": r["event"], **{k: r[k] for k in ("name", "seconds", "peak_gb")}}
+             for r in events if r.get("job") == "bench" and r.get("repo") == str(path)]
+    return {"now": cache[path][1], "passes": passes[-5:], "speed": speed[-5:]}
 
 
 def _guarded(errors, name, fn, default):
@@ -311,7 +313,7 @@ class State:
             out = {}
             for p in paths:
                 try:
-                    out[p] = code_health(p, self._code_cache)
+                    out[p] = code_health(p, self._code_cache, self.events())
                 except Exception as exc:  # noqa: BLE001
                     out[p] = {"error": f"{type(exc).__name__}: {exc}"}
             self._code = out

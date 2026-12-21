@@ -315,7 +315,7 @@ function nowView(){
   ];
 }
 function projectView(p){
-  const g=byState(p),tabs=[['tasks','Tasks'],['plan','Plan'],['goals','Goals'],...(p.upkeep.length?[['tidy','Housekeeping']]:[]),...(p.code&&(p.code.error||p.code.now.files)?[['code','Code']]:[]),...(EMBED?[]:[['handoff','Handoff'],['log','Log'],['decisions','Decisions']])];
+  const g=byState(p),tabs=[['tasks','Tasks'],['plan','Plan'],['goals','Goals'],...(p.upkeep.length?[['tidy','Housekeeping']]:[]),...(p.code&&(p.code.error||p.code.now.files||p.code.speed.length)?[['code','Code']]:[]),...(EMBED?[]:[['handoff','Handoff'],['log','Log'],['decisions','Decisions']])];
   if(!tabs.some(t=>t[0]===ui.tab))ui.tab='tasks';
   const total=Object.keys(p.tasks).length-g.dropped.length;
   return [
@@ -345,7 +345,11 @@ function codeTab(c){
     h('h2',{},'Recent untangle passes'),
     c.passes.length?kv(c.passes.slice().reverse().map(x=>[when(x.t),h('span',{class:worse(x)?'you':''},
       'cycles at startup '+d(x,'eager_cycles')+', all cycles '+d(x,'cycles')+', hidden links '+d(x,'hidden')+', imports '+d(x,'edges'))]))
-      :h('p.dim',{},'None recorded yet. Each untangle receipt records these counts for the last commit and for the change.'));
+      :h('p.dim',{},'None recorded yet. Each untangle receipt records these counts for the last commit and for the change.'),
+    h('h2',{},'Recent speed checks'),
+    c.speed.length?kv(c.speed.slice().reverse().map(x=>[when(x.t),h('span',{class:['faster','no change'].includes(x.verdict)?'':'you'},
+      x.name+': '+x.verdict+', '+x.seconds.before.toFixed(2)+' s to '+x.seconds.after.toFixed(2)+' s'+(x.peak_gb?', '+Math.round(x.peak_gb.before*1024)+' MB to '+Math.round(x.peak_gb.after*1024)+' MB':''))]))
+      :h('p.dim',{},'None yet. bench.py compares a benchmark in bench.json between the last commit and the change.'));
 }
 function tasksTab(p){
   const list=h('div');
@@ -491,7 +495,7 @@ function machineView(){
   ];
 }
 
-const STEPS={lints:'Read the lessons that fit before starting',triage:'A triage agent sorts the findings first',untangle:'Untangle the code that was touched',learn:'Turn each mistake into a lesson',docs:'Update the docs the change made stale',last_review:'Review the fixes once more',tests:'Run lint and tests before the commit'};
+const STEPS={lints:'Read the lessons that fit before starting',speed:'Check nothing with a benchmark got slower',triage:'A triage agent sorts the findings first',untangle:'Untangle the code that was touched',learn:'Turn each mistake into a lesson',docs:'Update the docs the change made stale',last_review:'Review the fixes once more',tests:'Run lint and tests before the commit'};
 const PRESETS={full:'Everything','no-triage':'No triage'},REVIEWS={panel:'Two models',self:'One model',off:'Off'};
 function loopSection(){
   if(EMBED||!TOKEN)return null;
