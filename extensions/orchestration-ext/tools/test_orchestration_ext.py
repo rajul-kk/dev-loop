@@ -275,6 +275,8 @@ def test_inbox_grouped_categorizes_and_core_status_scan_false(tmp_path, monkeypa
     assert grouped["scope"].startswith("orchestration-ext")
     assert len(grouped["approvals"]) == 1 and len(grouped["decisions"]) == 1
     assert len(grouped["budgets"]) == 1
+    monkeypatch.setattr(inbox.resume, "graphs", lambda now: 1 / 0)              # a given list skips discovery
+    assert len(inbox.structured(graphs=[g])["approvals"]) == 1
     before = learn.LOG.read_text(encoding="utf-8") if learn.LOG.exists() else None
     import argparse
     loop.status(argparse.Namespace(tasks=str(g), json=True), scan=False)

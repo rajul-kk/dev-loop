@@ -55,8 +55,8 @@ def agent_rows(now, open_handoffs):
     return out
 
 
-def rows(now=None):
-    """[(kind, id, project, state, detail)] across every project resume.py knows; reads, never writes."""
+def rows(now=None, graphs=None):
+    """[(kind, id, project, state, detail)] across `graphs` (default: all resume.py finds); never writes."""
     now, cmdlines = now or datetime.now(), []
     def running():
         if not cmdlines:
@@ -67,7 +67,8 @@ def rows(now=None):
     except Exception:  # noqa: BLE001  its own source below reports it
         open_handoffs = {}
     sources = [
-        ("sessions", lambda: sessions([p for p in resume.graphs(now) if stackconfig.ext_project(Path(p).parent)],
+        ("sessions", lambda: sessions([p for p in (resume.graphs(now) if graphs is None else graphs)
+                                       if stackconfig.ext_project(Path(p).parent)],
                                       now, running, open_handoffs)),
         ("agents", lambda: agent_rows(now, open_handoffs)),
         ("handoffs", lambda: [("handoff", h, "", handoffs.state(x, now),
