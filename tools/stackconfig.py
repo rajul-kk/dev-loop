@@ -41,8 +41,13 @@ DEFAULTS = {
     "orchestration": [],                                      # project folders opted in to the orchestration-ext extension
     "autonomy": "",                                           # optional preset label: "", supervised, balanced, autonomous
     "resources": {},                                          # optional slots/RAM limits: os_reserve_gb, margin_gb, medium_min_free_gb, limits
+    "loop": {},                                               # owner's loop: {preset?, step: value}; empty: the full loop
 }
 EXT = "orchestration-ext"
+LOOP_STEPS = {"lints": True, "review": "panel", "triage": True, "untangle": True, "learn": True, "docs": True,
+              "last_review": True, "tests": True}
+LOOP_PRESETS = {"full": {}, "no-triage": {"triage": False}}
+REVIEW_MODES = ("panel", "self", "off")    # panel: mine plus a second model (or the solo pass); self: mine only
 
 
 def config_path():
@@ -74,6 +79,48 @@ def fill(text, cfg):
     for key in ("tools_dir", "skills_dir"):
         text = text.replace("{" + key + "}", Path(cfg[key]).as_posix())
     return text
+
+
+def loop_steps(cfg=None, strict=False):
+    """Each step's switch from the config's `loop` over the full loop; a bad value gets the full loop unless `strict`."""
+    try:
+        return _loop_steps(CFG if cfg is None else cfg)
+    except ValueError:
+        if strict:
+            raise
+        return dict(LOOP_STEPS)
+
+
+def _loop_steps(cfg):
+    raw = cfg.get("loop", {})
+    if not isinstance(raw, dict):
+        raise ValueError(f'loop: expected an object such as {{"preset": "no-triage"}}; got {raw!r}')
+    raw = dict(raw)
+    preset = raw.pop("preset", "full")
+    if not isinstance(preset, str) or preset not in LOOP_PRESETS:
+        raise ValueError(f"loop.preset: expected one of {', '.join(LOOP_PRESETS)}; got {preset!r}")
+    if unknown := sorted(set(raw) - set(LOOP_STEPS)):
+        raise ValueError(f"loop: unknown steps {unknown}; known: preset, {', '.join(LOOP_STEPS)}")
+    out = {**LOOP_STEPS, **LOOP_PRESETS[preset], **raw}
+    for k, v in out.items():
+        if (v not in REVIEW_MODES) if k == "review" else not isinstance(v, bool):
+            want = "one of " + ", ".join(REVIEW_MODES) if k == "review" else "true or false"
+            raise ValueError(f"loop.{k}: expected {want}; got {v!r}")
+    return out
+
+
+def loop_describe(cfg=None):
+    """The loop's preset and what it changes, in one line: "full" for the full loop, which a bad value also runs."""
+    try:
+        steps, raw = loop_steps(cfg, strict=True), (CFG if cfg is None else cfg).get("loop", {})
+    except ValueError as exc:
+        return f"invalid, so the full loop runs ({exc})"
+    if steps == LOOP_STEPS:
+        return "full"
+    off = [k for k, v in steps.items() if v is False]
+    parts = ([f"off: {', '.join(off)}"] if off else []) + ([f"review: {steps['review']}"] if steps["review"] != "panel" else [])
+    name = raw.get("preset", "full") + (" with changes" if set(raw) - {"preset"} else "")
+    return f"{name} ({'; '.join(parts)})"
 
 
 def ext_tools():

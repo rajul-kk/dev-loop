@@ -11,6 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eventlog  # noqa: E402
+import stackconfig  # noqa: E402
 
 LOG = eventlog.LOG.with_name("receipts.jsonl")
 STEPS = ("review", "untangle", "last-review")
@@ -32,7 +33,9 @@ def record(step, repo, paths, skip=None, log=None):
 
 
 def missing(repo, blobs, log=None, now=None):
-    """{path: [steps without a receipt]} for a commit's {path: hash} (None = removal, needs nothing)."""
+    """{path: [steps without a receipt]} for a commit's {path: hash}; a removal (None) or an off step needs none."""
+    loop = stackconfig.loop_steps()
+    needed = [s for s, on in (("review", loop["review"] != "off"), ("untangle", loop["untangle"])) if on]
     repo = str(Path(repo).resolve())
     since = ((now or datetime.now()) - timedelta(days=WINDOW_DAYS)).isoformat(timespec="seconds")
     have = {}                                                  # (path, step) -> set of hashes ("*" for a skip)
@@ -45,9 +48,9 @@ def missing(repo, blobs, log=None, now=None):
     for p, h in blobs.items():
         if h is None:
             continue
-        gaps = [s for s in ("review", "untangle") if not have.get((p, s))]
+        gaps = [s for s in needed if not have.get((p, s))]
         last = have.get((p, "last-review"), set())
-        if h not in last and "*" not in last:
+        if loop["last_review"] and h not in last and "*" not in last:
             gaps.append("last-review")
         if gaps:
             out[p] = gaps

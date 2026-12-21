@@ -12,6 +12,7 @@ from pathlib import Path
 import eventlog
 import flags
 import taskgraph
+import stackconfig
 from stackconfig import CFG
 
 FIELDS = {"roles": list, "channel": str}
@@ -74,6 +75,8 @@ def up(name):
 
 def for_role(role, cfg=CFG, now=None):
     """Agents in service that can take `role`, those listing it earlier in their roles first, then config order."""
+    if role == "triage" and not stackconfig.loop_steps(cfg)["triage"]:
+        return []
     reg, out = registry(cfg), downs(now)
     return sorted((n for n, e in reg.items() if role in e["roles"] and n not in out and not flags.get("pause", ("all",), now, n)),
                   key=lambda n: reg[n]["roles"].index(role))
@@ -89,7 +92,9 @@ def main(argv):
 def run(argv):
     """The CLI commands."""
     cmd, rest = (argv[0], argv[1:]) if argv else ("list", [])
-    if cmd == "for" and len(rest) == 1:
+    if cmd == "for" and rest == ["triage"] and not stackconfig.loop_steps()["triage"]:
+        print("triage is off in the owner's loop (\"loop\" in the config): no first-pass triage")
+    elif cmd == "for" and len(rest) == 1:
         out = downs()
         print("\n".join(for_role(rest[0])) or f"no agent in service takes {rest[0]}")
         for n in (n for n, e in registry().items() if rest[0] in e["roles"]):
