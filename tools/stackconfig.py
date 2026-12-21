@@ -44,7 +44,7 @@ DEFAULTS = {
     "loop": {},                                               # owner's loop: {preset?, step: value}; empty: the full loop
 }
 EXT = "orchestration-ext"
-LOOP_STEPS = {"lints": True, "review": "panel", "triage": True, "untangle": True, "learn": True, "docs": True,
+LOOP_STEPS = {"lints": True, "speed": True, "review": "panel", "triage": True, "untangle": True, "learn": True, "docs": True,
               "last_review": True, "tests": True}
 LOOP_PRESETS = {"full": {}, "no-triage": {"triage": False}}
 REVIEW_MODES = ("panel", "self", "off")    # panel: mine plus a second model (or the solo pass); self: mine only

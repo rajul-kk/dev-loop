@@ -93,7 +93,7 @@ def test_loop_presets_custom_steps_cli_and_status(tmp_path, monkeypatch, capsys)
         assert stackconfig.loop_steps({"loop": bad}) == full                     # a bad value runs the full loop
         assert stackconfig.loop_describe({"loop": bad}).startswith("invalid, so the full loop runs")
     lints_only = onboard.loop_patch({}, "full", ["review=off", "triage=off", "untangle=off", "learn=off", "docs=off",
-                                                  "last_review=off", "tests=off"])
+                                                  "speed=off", "last_review=off", "tests=off"])
     assert {k for k, v in stackconfig.loop_steps(lints_only).items() if v not in (False, "off")} == {"lints"}
     assert onboard.loop_patch({}, "no-triage", ["review=self"])["loop"] == {"preset": "no-triage", "review": "self"}
     for sets, msg in ((["review"], "step=value"), (["preset=full"], "not the preset"), (["review=sometimes"], "loop.review"),

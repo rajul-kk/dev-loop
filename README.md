@@ -163,9 +163,9 @@ python tools/devloop.py onboard loop no-triage --apply               # write it
 python tools/devloop.py onboard loop full --set review=self --apply  # your own: one review, no second model
 ```
 
-Each `--set step=value` changes one step: `lints`, `triage`, `untangle`, `learn`, `docs`, `last_review` and `tests`
+Each `--set step=value` changes one step: `lints`, `speed`, `triage`, `untangle`, `learn`, `docs`, `last_review` and `tests`
 take `on` or `off`; `review` takes `panel` (yours plus a second model's, the default), `self` (yours only) or `off`.
-Lints only, for example, is `onboard loop full --set review=off --set triage=off --set untangle=off --set learn=off
+Lints only, for example, is `onboard loop full --set speed=off --set review=off --set triage=off --set untangle=off --set learn=off
 --set docs=off --set last_review=off --set tests=off`. The dashboard's Machine view
 has the same choices under "Your loop": it shows the exact change first, then writes it when you press "Apply this
 change". The setup wizard (`onboard --wizard`) asks for the preset too; Enter keeps the current loop, custom steps included. The session status shows a `loop:` line whenever the loop
@@ -201,11 +201,12 @@ When you say **"use devloop"**, the assistant follows the same ordered sequence 
 1. **Check state and relevant lessons** — reads status, the handoff brief, the task list, and any past mistakes ("lints") related to the files being edited.
 2. **Claim one task** — takes a 4-hour lease in `tasks.json` under its own session ID so another thread skips it.
 3. **Plan and implement** — keeps the change as small and complete as possible, using existing code and the standard library first, with minimal comments and tests for new behavior. Bug fixes start with a failing reproduction.
-4. **Review** — checks its own diff and, if a second assistant is configured under `"agents"`, sends a read-only review brief. Fixes confirmed blockers and real bugs; declines speculative or unreachable edge cases.
-5. **Clean up** — removes unused code, imports, and temporary files left by the change.
-6. **Learn** — records fixed review bugs or failed runs as open incidents until they become a reusable check, a widened lesson, or a noted one-off.
-7. **Update docs and re-check** — fixes any documentation made stale by the change, checks that written numbers match real outputs, runs the tests, and records step receipts.
-8. **Commit and log** — commits (or submits to a commit queue if enabled) and writes 3–5 lines in `context.md`.
+4. **Check speed** — if the change touches something the project has a benchmark for (any command named in its `bench.json`: a benchmark, an app start, a page build, a pipeline stage), compares old and new code side by side. Slower, more memory, different output or more tangled code is a regression to fix. A speed task keeps trying changes and keeps only measured wins.
+5. **Review** — checks its own diff and, if a second assistant is configured under `"agents"`, sends a read-only review brief. Fixes confirmed blockers and real bugs; declines speculative or unreachable edge cases.
+6. **Clean up** — removes unused code, imports, and temporary files left by the change.
+7. **Learn** — records fixed review bugs or failed runs as open incidents until they become a reusable check, a widened lesson, or a noted one-off.
+8. **Update docs and re-check** — fixes any documentation made stale by the change, checks that written numbers match real outputs, runs the tests, and records step receipts.
+9. **Commit and log** — commits (or submits to a commit queue if enabled) and writes 3–5 lines in `context.md`.
 
 **Pausing anytime:**
 
