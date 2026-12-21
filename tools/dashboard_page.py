@@ -117,6 +117,8 @@ code{font:12.5px/1.5 var(--mono);background:var(--panel);padding:1px 4px;border-
 .embed,.embed body{background:none}
 .embed #app{min-height:0}.embed main{padding:16px 2px 8px;max-width:none}.embed #rail{padding:0 4px 8px 2px}
 .embed h1{font-size:21px}
+.embed .brand b{display:none}
+@media(min-width:861px){.embed #rail{padding:16px 12px}.embed main{padding:24px 40px 32px}}
 </style>
 </head>
 <body>
@@ -132,7 +134,7 @@ const $=id=>document.getElementById(id);
 const EMBED=window.parent!==window;
 const NAMES={you:'Needs you',running:'Working now',ready:'Ready to start',waiting:'Waiting on other tasks',done:'Done',dropped:'Dropped'};
 const ui={open:new Set(),shut:new Set(),q:'',tab:'tasks',at:'#/'};
-let data=null,tag='',notes={},seen='',timer=0,hostModes=[];
+let data=null,tag='',notes={},seen='',timer=0,hostModes=[],hostMode='inline';
 
 function h(name,props,...kids){
   const [t,...cls]=name.split('.'),n=document.createElement(t||'div');
@@ -348,7 +350,7 @@ function rail(r){
     item('#/','Now',!r.p&&r.view!=='machine'),...live.map(p=>item(link(p),nm(p),r.p&&r.p.path===p.path,badge(p))),h('hr'),
     item('#/machine','Machine',r.view==='machine'),
     h('div',{id:'foot'},h('span',{title:'Machine facts read '+when(data.generated_at)},'Read '+clock(data.generated_at)),h('button',{'data-k':'refresh',on:{click:()=>poll(true)}},'Refresh'),
-      hostModes.includes('fullscreen')?h('button',{'data-k':'full',on:{click:()=>host('ui/request-display-mode',{mode:'fullscreen'})}},'Expand'):null));
+      hostModes.includes('fullscreen')&&hostMode!=='fullscreen'?h('button',{'data-k':'full',on:{click:()=>host('ui/request-display-mode',{mode:'fullscreen'})}},'Expand'):null));
 }
 function logo(){
   const NS='http://www.w3.org/2000/svg',s=document.createElementNS(NS,'svg');
@@ -394,6 +396,7 @@ function theme(c){
   if(c.theme)css.colorScheme=c.theme;
   for(const [mine,theirs] of [['--ink','--color-text-primary'],['--dim','--color-text-secondary'],['--line','--color-border-primary'],['--panel','--color-background-secondary'],['--bg','--color-background-primary'],['--body','--font-sans'],['--mono','--font-mono']])if(v[theirs])css.setProperty(mine,v[theirs]);
   if(c.availableDisplayModes)hostModes=c.availableDisplayModes;
+  if(c.displayMode)hostMode=c.displayMode;
 }
 async function embed(){
   document.documentElement.classList.add('embed');
