@@ -80,6 +80,43 @@ def test_preset_override_preservation_and_force():
     assert forced["stop_nudges"] == 0 and preserved2 == []
 
 
+def test_loop_presets_custom_steps_cli_and_status(tmp_path, monkeypatch, capsys):
+    import agents
+    full = stackconfig.LOOP_STEPS
+    assert stackconfig.loop_steps({}) == full and stackconfig.loop_describe({}) == "full"
+    assert stackconfig.loop_steps({"loop": {"preset": "no-triage"}}) == {**full, "triage": False}
+    assert stackconfig.loop_describe({"loop": {"preset": "no-triage"}}) == "no-triage (off: triage)"
+    for bad in ("no-triage", False, [], None, {"preset": "light"}, {"preset": ["no-triage"]}, {"reviews": "self"},
+                {"review": "some"}, {"tests": "no"}):
+        with pytest.raises(ValueError, match="loop"):
+            stackconfig.loop_steps({"loop": bad}, strict=True)
+        assert stackconfig.loop_steps({"loop": bad}) == full                     # a bad value runs the full loop
+        assert stackconfig.loop_describe({"loop": bad}).startswith("invalid, so the full loop runs")
+    lints_only = onboard.loop_patch({}, "full", ["review=off", "triage=off", "untangle=off", "learn=off", "docs=off",
+                                                  "last_review=off", "tests=off"])
+    assert {k for k, v in stackconfig.loop_steps(lints_only).items() if v not in (False, "off")} == {"lints"}
+    assert onboard.loop_patch({}, "no-triage", ["review=self"])["loop"] == {"preset": "no-triage", "review": "self"}
+    for sets, msg in ((["review"], "step=value"), (["preset=full"], "not the preset"), (["review=sometimes"], "loop.review"),
+                      (["lint=off"], "unknown")):
+        with pytest.raises(ValueError, match=msg):
+            onboard.loop_patch({}, "full", sets)
+    cfg = _env_cfg(tmp_path, monkeypatch, {"tasks": ""})
+    assert onboard.main(["loop", "no-triage"]) == 0 and json.loads(cfg.read_text()) == {"tasks": ""}  # preview only
+    assert onboard.main(["loop", "no-triage", "--apply"]) == 0
+    assert json.loads(cfg.read_text())["loop"] == {"preset": "no-triage"}
+    monkeypatch.setitem(agents.CFG, "agents", {"tri": {"roles": ["triage", "reviewer"]}})
+    for c in (agents.CFG, stackconfig.CFG):                                       # _env_cfg swapped the module's copy
+        monkeypatch.setitem(c, "loop", {"preset": "no-triage"})
+    assert agents.for_role("triage") == [] and agents.for_role("reviewer") == ["tri"]
+    capsys.readouterr()
+    loop.show({"tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"}, "memory": {"error": "x"}})
+    assert "loop: no-triage (off: triage)" in capsys.readouterr().out
+    monkeypatch.setitem(stackconfig.CFG, "loop", {"review": "some"})
+    loop.show({"tasks": {"error": "x"}, "jobs": {}, "machine": {"error": "x"}, "memory": {"error": "x"}})
+    assert "loop: invalid, so the full loop runs" in (out := capsys.readouterr().out) and "skip the off" not in out
+    assert onboard.main(["loop", "full", "--apply"]) == 0 and "loop" not in json.loads(cfg.read_text())
+
+
 def test_enroll_and_unenroll_agents_and_projects(tmp_path):
     proj = tmp_path / "alpha"
     proj2 = tmp_path / "alpha-extra"

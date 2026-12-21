@@ -265,6 +265,10 @@ def show(r):
     for f in sorted(fl, key=lambda f: list(say).index(f["name"]) if f["name"] in say else len(say)):
         head, tail = say.get(f["name"], ("flag ", ""))
         print(head + flags.describe(f) + tail)
+    if (lp := stackconfig.loop_describe()).startswith("invalid"):
+        print(f"loop: {lp}.")
+    elif lp != "full":
+        print(f"loop: {lp}. The owner set it: skip the off steps, record no receipt for them, report them as off.")
     t = r["tasks"]
     if "error" in t:
         print("tasks:", t["error"])

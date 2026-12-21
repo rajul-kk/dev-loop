@@ -4,6 +4,7 @@ CLI: python onboard.py [--wizard]
      | status [--json]
      | detect [--roots DIR ...] [--max-depth N] [--json]
      | preset <supervised|balanced|autonomous> [--force-preset] [--apply] [--json]
+     | loop <full|no-triage> [--set STEP=VALUE]... [--apply] [--json]
      | limits [--os-reserve GB] [--margin GB] [--medium-min-free GB]
               [--light N] [--medium N] [--heavy N]
               [--budget NAME:LIMIT:PER[:WARN]]... [--remove-budget NAME]... [--apply] [--json]
@@ -47,7 +48,7 @@ PRESETS = {
 PROBE_TOOLS = ("python", "git", "pytest", "ruff", "gh", "docker", "bash", "claude", "codex")
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 PLUGIN = "devloop@dev-loop"
-OMIT_IF_DEFAULT = {"autonomy": "", "resources": {}}
+OMIT_IF_DEFAULT = {"autonomy": "", "resources": {}, "loop": {}}
 
 
 def _norm(path):
@@ -99,6 +100,8 @@ def validate_config_obj(raw):
     """Validate the full config values managed by onboarding."""
     if "autonomy" in raw and raw["autonomy"] not in ("", *PRESETS):
         raise ValueError(f"autonomy: expected '', {', '.join(PRESETS)}; got {raw['autonomy']!r}")
+    if "loop" in raw:
+        stackconfig.loop_steps(raw, strict=True)
     if "resources" in raw:
         slots.validate_resources(raw["resources"])
     if "budgets" in raw:
@@ -205,7 +208,7 @@ def detect(cfg=None, cfg_path=None, cwd=None, roots=(), max_depth=2, include_pro
         avail_mods = []
         errors["modules"] = f"{type(exc).__name__}: {exc}"
     configured = cfg_file.exists() and bool(
-        cfg.get("autonomy") or cfg.get("agents") or cfg.get("orchestration") or cfg.get("tasks")
+        cfg.get("autonomy") or cfg.get("loop") or cfg.get("agents") or cfg.get("orchestration") or cfg.get("tasks")
         or cfg.get("modules") or cfg.get("services") or cfg.get("resources") or cfg.get("budgets")
     )
     cfg_info = {
@@ -213,6 +216,7 @@ def detect(cfg=None, cfg_path=None, cwd=None, roots=(), max_depth=2, include_pro
         "exists": cfg_file.exists(),
         "configured": configured,
         "autonomy": cfg.get("autonomy", ""),
+        "loop": stackconfig.loop_describe(cfg),
         "skills_dir": Path(cfg["skills_dir"]).as_posix(),
         "tools_dir": Path(cfg["tools_dir"]).as_posix(),
         "local_md_exists": (root / "LOCAL.md").is_file(),
@@ -367,6 +371,19 @@ def preset_patch(name, raw_cfg, force=False):
     if name == "autonomous" and not out.get("resume_cmd"):
         warnings.append("resume_cmd is empty: automatic idle relaunch stays off until you set it")
     return out, preserved, warnings
+
+
+def loop_patch(raw_cfg, preset, sets=()):
+    """Config with `loop` set to `preset` plus `step=value` changes (on/off, or a review mode), checked before use."""
+    new = {} if preset == "full" else {"preset": preset}
+    for s in sets:
+        k, eq, v = s.partition("=")
+        if not eq or k == "preset":
+            raise ValueError(f"--set expects step=value for a step, not the preset; got {s!r}")
+        new[k] = v if k == "review" else {"on": True, "true": True, "off": False, "false": False}.get(v.lower(), v)
+    out = {**raw_cfg, "loop": new}
+    stackconfig.loop_steps(out, strict=True)
+    return out
 
 
 def _parse_budget_spec(spec):
@@ -571,7 +588,7 @@ def _format_detect(d):
     c, m, t = d["config"], d["machine"], d["tools"]
     lines = [
         f"config: {c['path']} ({'configured' if c['configured'] else 'unconfigured' if c['exists'] else 'absent'})"
-        f" | autonomy: {c['autonomy'] or 'unset'} | modules: {', '.join(c['modules']) or 'core only'}",
+        f" | autonomy: {c['autonomy'] or 'unset'} | loop: {c['loop']} | modules: {', '.join(c['modules']) or 'core only'}",
         f"machine: {m['os']}, py {m['python']}, {m['cpus']} CPUs, RAM {m['ram_free_gb']}/{m['ram_total_gb']} GB free,"
         f" slots {m['active_slots']} active / {m['queued_jobs']} queued",
         f"limits: {m['effective_limits']['limits']} reserve={m['effective_limits']['os_reserve_gb']} GB"
@@ -727,6 +744,12 @@ def main(argv=None):
     p.add_argument("--apply", action="store_true")
     p.add_argument("--json", action="store_true")
 
+    p = sub.add_parser("loop")
+    p.add_argument("preset", choices=sorted(stackconfig.LOOP_PRESETS))
+    p.add_argument("--set", action="append", default=[], metavar="STEP=VALUE")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--json", action="store_true")
+
     p = sub.add_parser("limits")
     p.add_argument("--os-reserve", type=float)
     p.add_argument("--margin", type=float)
@@ -786,6 +809,8 @@ def main(argv=None):
         if a.cmd == "preset":
             new_raw, _, warnings = preset_patch(a.name, raw, force=a.force_preset)
             return _preview_or_apply(cfg_file, raw, new_raw, warnings, apply=a.apply, as_json=a.json)
+        if a.cmd == "loop":
+            return _preview_or_apply(cfg_file, raw, loop_patch(raw, a.preset, a.set), [], apply=a.apply, as_json=a.json)
         if a.cmd == "limits":
             ram = slots.memory_gb()[0]
             new_raw, warnings = limits_patch(
