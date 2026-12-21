@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))  # the core tools
 
 import eventlog
+import flags
 import handoffs
 import loop
 import resume
@@ -117,7 +118,9 @@ def notify(now):
     if sorted(sent) != previous:
         taskgraph.write_atomic(path, json.dumps(sorted(sent)))
     fresh = [text for key, text in current.items() if key not in sent]
-    if not quiet(now) and fresh:
+    if fresh and flags.get("quiet", now=now):    # alerts off: mark them sent, so turning alerts on sends no backlog
+        taskgraph.write_atomic(path, json.dumps(sorted(sent.union(current))))
+    elif not quiet(now) and fresh:
         subprocess.run(
             argv,
             input="\n".join(fresh) + "\n",

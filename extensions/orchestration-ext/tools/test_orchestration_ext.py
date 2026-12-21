@@ -230,6 +230,33 @@ def test_inbox_is_read_only_and_notifies_once_per_observed_episode(tmp_path, mon
     assert text.count("OVER:") == 2
 
 
+def test_quiet_flag_stops_inbox_alerts_and_leaves_no_backlog(tmp_path, monkeypatch):
+    import flags
+    import inbox
+
+    graph = tmp_path / "tasks.json"  # noqa: F811
+    graph.write_text(json.dumps({"tasks": {}}))
+    hand = graph.with_name("handoff.md")
+    hand.write_text("Owner: pick a date\n")
+    monkeypatch.setattr(inbox.resume, "graphs", lambda now: [graph])
+    monkeypatch.setattr(inbox.handoffs, "pending", lambda now: {})
+    log = tmp_path / "delivered"
+    monkeypatch.setitem(inbox.CFG, "notify", [sys.executable, "-c", "import sys; open(sys.argv[1], 'ab').write(sys.stdin.buffer.read())", str(log)])
+    monkeypatch.setitem(inbox.CFG, "quiet_hours", [])
+    monkeypatch.setitem(inbox.CFG, "budgets", {})
+    day = datetime(2026, 1, 1, 12)
+    flags.set_flag("quiet", "test")
+    inbox.notify(day)
+    assert not log.exists()
+    flags.clear("quiet")
+    inbox.notify(day)
+    assert not log.exists()
+    hand.write_text("Owner: pick a date\nOwner: pick a venue\n")
+    inbox.notify(day)
+    text = log.read_text(encoding="utf-8")
+    assert "pick a venue" in text and "pick a date" not in text
+
+
 def test_inbox_grouped_categorizes_and_core_status_scan_false(tmp_path, monkeypatch, capsys):
     import devloop
     import inbox
