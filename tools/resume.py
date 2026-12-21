@@ -2,6 +2,7 @@
 
 CLI: python resume.py check | run [tasks.json]   (default: every project a session worked in over the last 3 days)
 """
+import ctypes
 import importlib.util
 from functools import lru_cache
 import json
@@ -91,9 +92,34 @@ def running_cmdlines():
         if isinstance(ids, str):
             raise ValueError("session_adapter.running() must return a collection of full ids")
         return set(ids)
-    cmd = (["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object CommandLine"]
-           if sys.platform == "win32" else ["ps", "-eo", "args"])
-    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    if sys.platform == "win32":
+        return windows_cmdlines()
+    # -ww: macOS otherwise cuts each line at the terminal width, session id and all
+    return subprocess.run(["ps", "-eww", "-o", "args"], capture_output=True, text=True, check=True).stdout
+
+
+def windows_cmdlines():
+    """The command line of every process this user may query, one per line, without starting a process to ask."""
+    from ctypes import wintypes
+    k, nt = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    nt.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p)
+    pids, used, out = (wintypes.DWORD * 65536)(), wintypes.DWORD(), []
+    if not k.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(used)):
+        raise ctypes.WinError(ctypes.get_last_error())    # an empty answer would read as "no session is running"
+    buf = ctypes.create_string_buffer(70000)              # over the 32,767-character limit of a command line
+    for pid in pids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
+        if not (handle := k.OpenProcess(0x1000, False, pid)):    # PROCESS_QUERY_LIMITED_INFORMATION
+            continue
+        if nt.NtQueryInformationProcess(handle, 60, buf, len(buf), None) == 0:    # ProcessCommandLineInformation
+            size = ctypes.c_ushort.from_buffer(buf).value    # a UNICODE_STRING (length, pointer), then its text
+            text = ctypes.addressof(buf) + 2 * ctypes.sizeof(ctypes.c_void_p)
+            out.append(ctypes.string_at(text, size).decode("utf-16-le", "replace"))
+        k.CloseHandle(handle)
+    if not any(out):
+        raise OSError("could not read any process's command line")
+    return "\n".join(out)
 
 
 def due(path, now=None, idle_min=None):

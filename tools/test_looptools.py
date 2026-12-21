@@ -961,6 +961,18 @@ def test_wait_follows_one_run_a_task_or_events_since_a_time(tmp_path, monkeypatc
         taskgraph.main([str(g), "-h"])
 
 
+def test_the_process_scan_sees_a_live_sessions_whole_command_line_and_not_an_ended_one(monkeypatch):
+    import resume
+    monkeypatch.setitem(resume.CFG, "session_adapter", "")
+    mark = f"--resume=scan-{os.getpid()}-" + "x" * 5000
+    child = subprocess.Popen([sys.executable, "-c", "input()", mark], stdin=subprocess.PIPE)
+    try:
+        assert mark in resume.running_cmdlines()
+    finally:
+        child.communicate(b"\n")
+    assert mark not in resume.running_cmdlines()
+
+
 def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, tmp_path, monkeypatch):
     import resume
     acct = tmp_path / "acct"
