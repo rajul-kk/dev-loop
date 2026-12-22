@@ -43,7 +43,14 @@ def write_atomic(path, text):
     """Write beside the file, then replace it, so a reader never sees half a file."""
     tmp = Path(f"{path}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    end = time.monotonic() + 5
+    while True:
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:    # Windows refuses while a reader has the file open
+            if os.name != "nt" or time.monotonic() > end:
+                raise
+            time.sleep(0.02)
 
 
 # ---- ambitions: long-term aims, hashed out over time into the goals (tasks) that serve them ----

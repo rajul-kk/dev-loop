@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from stackconfig import CFG
+from stalelock import try_lock
 
 LOG = Path(os.environ.get("EVENTLOG", CFG["events_log"]))
 ROTATE_BYTES = 5 * 1024 * 1024
@@ -22,9 +23,11 @@ def emit(job, event, log=None, **details):
     log = Path(log or LOG)
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
-        if log.stat().st_size > ROTATE_BYTES:
-            os.replace(log, log.with_name(log.stem + ".1.jsonl"))
-    except FileNotFoundError:
+        if log.stat().st_size > ROTATE_BYTES and (lock := try_lock(f"{log}.lock")):
+            with lock:
+                if log.stat().st_size > ROTATE_BYTES:    # another writer may have rotated it since
+                    os.replace(log, log.with_name(log.stem + ".1.jsonl"))
+    except OSError:    # no log yet, or another process has it open: a later event rotates it
         pass
     rec = {"t": datetime.now().isoformat(timespec="seconds"), "job": job, "event": event, **details}
     if log == LOG:
