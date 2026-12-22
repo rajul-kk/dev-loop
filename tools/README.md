@@ -122,8 +122,9 @@ with an `end` event carrying the run id, so `eventlog.py wait run:<id>` always w
 runs out, `rc=changed` when a pinned file changed while the job queued (it does not start; relaunch to run the new
 code), `rc=launch-error` with the traceback in the log if the launcher itself fails.
 
-- **Pinned files:** every argument that names a file under `<dir>` (the script and its inputs) plus each `--pin`
-  (a module the script imports, a config it reads). Files over 100 MB are pinned by size and modification time.
+- **Pinned files:** every argument that names a file under `<dir>` (the script and its inputs) plus each `--pin`,
+  in `<dir>` or not (a module the script imports, a config it reads). Files over 100 MB are pinned by size and
+  modification time.
 - **Peak RAM:** on Windows the whole process tree's (a job object the command starts inside); elsewhere its
   largest single process's, so a job of several big workers is under-measured. Kept in the learning log for failed
   runs too. The slot reserves the highest of the job's last five peaks plus 25% (at most what the machine can
