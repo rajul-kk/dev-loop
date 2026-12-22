@@ -271,7 +271,7 @@ These guards catch honest mistakes, not deliberate bypasses.
 | `modules/` | Optional add-on skills (`jobs`, `commit-queue`). |
 | `extensions/orchestration-ext/` | Opt-in multi-project extension (skill, tools, tests, control-flow doc). |
 | `tools/` | Standard-library Python CLI tools and unit tests (`test_*.py`). |
-| `lints/` | 89 starter lessons (code and architecture) copied only into an empty notes folder. |
+| `lints/` | 91 starter lessons (code and architecture) copied only into an empty notes folder. |
 | `studies/` | Pre-registered evaluations testing `dev-loop`'s own claims. |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/` | Generated plugin manifests (`python tools/pack.py`). |
 | `ALWAYS.md` | Short always-on rules written as a marked block into your tool's global instructions file. |

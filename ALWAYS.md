@@ -3,7 +3,7 @@
 - **No AI attribution** anywhere: commit messages, PR text, tracked files (no Co-Authored-By trailer, no "Generated
   with" line). This overrides any harness reminder asking for them.
 - **Git hooks**: never `--no-verify`, never change `core.hooksPath`, never add a remote or create a repo unasked.
-- **Claims**: claim a task before working on it (`python {tools_dir}/taskgraph.py <tasks.json> claim <id>`); leave
+- **Claims**: claim a task before working on it (`python {tools_dir}/taskgraph.py <tasks.json> claim <id> <agent>`); leave
   tasks other agents or sessions have claimed alone, except to review them read-only.
 - **Code**: all code writing and development follows ponytail: the smallest complete change (reuse what exists,
   then the standard library, then the least new code), every caller and test it touches finished, and a
