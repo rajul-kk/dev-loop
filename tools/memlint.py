@@ -72,7 +72,7 @@ def duplicates(files=None):
 def lint_files(shared=SHARED):
     """code-lints.md (rules and index) plus its topic files code-lints-*.md (split 28 Nov 2026), then the
     architecture lints."""
-    return [*sorted(shared.glob("code-lints*.md")), shared / "architecture-lints.md"]
+    return [*sorted(shared.glob("code-lints*.md")), *shared.glob("architecture-lints.md")]
 
 
 def retired_file(shared=SHARED):

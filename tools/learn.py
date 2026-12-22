@@ -160,8 +160,10 @@ def main(argv):
     if cmd == "finding":
         print(finding(argv[1], argv[2], argv[3], argv[4] if len(argv) > 4 else None))
     elif cmd == "decide":
-        outcome = argv[2]
-        decide(argv[1], outcome, None if outcome == "none" else argv[3], argv[-1])
+        lint = argv[3:4] if argv[2:3] != ["none"] else []
+        if len(argv) != 4 + len(lint):
+            raise SystemExit(__doc__)
+        decide(argv[1], argv[2], lint[0] if lint else None, argv[-1])
     elif cmd == "scan":
         print("new incidents:", ", ".join(scan()) or "none")
     elif cmd == "open":
