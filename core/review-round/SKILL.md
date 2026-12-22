@@ -61,7 +61,8 @@ or should the incident id from `learn.py finding` (devloop steps 3 and 5).
 owner's loop: `review` sets how step 3 runs and whether this re-check uses a second model; `last_review` turns
 this step on or off). A diff holding a README,
 report, write-up or doc edited at devloop step 6 gets the **claim check**: every number and cause cites the output
-it came from, or is marked unverified, or goes.
+it came from, or is marked unverified, or goes. Start with `python <tools>/claimcheck.py <doc>`, which lists numbers no
+cited data file holds; a number it does not list is not thereby verified.
 
 ## 5. Receipts (devloop step 9)
 

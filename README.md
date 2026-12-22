@@ -255,6 +255,7 @@ Instructions alone can be skipped deep into a long session, so critical rules al
 | No skipping git hooks (`--no-verify`, `core.hooksPath`) | `hooks.py bash-guard` |
 | No shell heredocs with backslashes that get silently mangled | `hooks.py bash-guard` |
 | Minimal docstrings and comments (no history narration) | `hooks.py comment-check` |
+| Four recorded mistakes (bare `bash`/`python`, loose config defaults, scripts that hide a failed step, edits to pinned files) are pointed out as the code is written | `autolint.py`, in the same hook |
 | Sessions do not exit silently while holding or ignoring ready work (unless paused or stating `Stopping: <reason>`) | `hooks.py stop` |
 | Repeated identical failing calls trigger a warning after 3 tries | `hooks.py stuck` |
 | Context compaction saves a task/status snapshot first | `hooks.py pre-compact` |
