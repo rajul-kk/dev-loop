@@ -216,8 +216,9 @@ def setup_steps(steps, cfg, cfg_file, root):
     return out
 
 
-def apply(steps, backup):
-    done = []
+def apply(steps, backup, done=None):
+    """Do the steps, adding each finished one to `done`, so a caller can record a run that fails midway."""
+    done = [] if done is None else done
     for s in steps:
         p = Path(s["path"])
         if s["do"] == "mkdir":
@@ -229,7 +230,9 @@ def apply(steps, backup):
                 s["backup"] = str(backup / f"{p.parent.parent.name}-{p.name}")
                 backup.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(p), s["backup"])
+            done.append(s)    # before the link, so a failed one still gets the old folder back
             make_link(p, s["target"])
+            continue
         elif s["do"] in ("unlink", "drop-dangling"):
             remove_link(p)
         elif s["do"] == "write":
@@ -302,11 +305,14 @@ def main(argv=None):
         return 0
     stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
     backup = STATE / f"backup-{stamp}"
-    done = apply(setup_steps(steps, cfg, cfg_file, root), backup)
-    STATE.mkdir(parents=True, exist_ok=True)
-    record = STATE / f"install-{stamp}.json"
-    record.write_text(json.dumps({"time": stamp, "steps": done}, indent=1) + "\n", encoding="utf-8")
-    print("record:", record)
+    done = []
+    try:
+        apply(setup_steps(steps, cfg, cfg_file, root), backup, done)
+    finally:
+        STATE.mkdir(parents=True, exist_ok=True)
+        record = STATE / f"install-{stamp}.json"
+        record.write_text(json.dumps({"time": stamp, "steps": done}, indent=1) + "\n", encoding="utf-8")
+        print("record:", record)
     left = skillcheck.check(modules=modules)
     print("\n".join(left) or "skills ok")
     return 1 if left else 0
