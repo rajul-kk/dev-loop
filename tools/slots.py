@@ -173,7 +173,7 @@ def holders(root=ROOT, now=None, prune=True):
         alive = pid_alive(h.get("pid"))
         if alive is False or (too_old and not h.get("pid")):
             if not prune:
-                out.append({**h, "stale": "overdue" if too_old else "process gone"})
+                out.append({**h, "stale": "process gone" if alive is False else "overdue"})
                 continue
             try:
                 f.unlink()
@@ -181,7 +181,7 @@ def holders(root=ROOT, now=None, prune=True):
                 continue
             if h["cls"] == "heavy":
                 _drop_heavy_dir(root, h["id"])
-            if too_old:
+            if alive is None:
                 _record_timing(h, now)    # overruns matter most to the estimates and never reach release
             continue
         out.append({**h, "overdue": True} if too_old else h)

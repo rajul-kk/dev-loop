@@ -55,9 +55,10 @@ def fingerprint(path):
 
 
 def pins(a):
-    """{path: fingerprint} of each file under dir the command names, and each --pin file."""
+    """{path: fingerprint} of each file under dir the command names, and each --pin file wherever it is."""
     root = Path(a.dir).resolve()
-    files = {f for p in [*a.cmd, *a.pin] if (f := Path(a.dir, p).resolve()).is_file() and f.is_relative_to(root)}
+    files = {f for p in a.cmd if (f := Path(a.dir, p).resolve()).is_file() and f.is_relative_to(root)}
+    files |= {Path(a.dir, p).resolve() for p in a.pin}
     return {str(f): fingerprint(f) for f in sorted(files)}
 
 

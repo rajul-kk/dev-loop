@@ -85,7 +85,7 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
                 eventlog.emit(t["job"], "granted", slot=sid, ticket=t["id"])
                 granted.append((t["id"], sid))
                 continue
-            live = slots.holders(root)
+            live = slots.holders(root, prune=False)    # deleting dead holders needs the slot mutex
             if sum(h["cls"] == t["cls"] for h in live) < slots.effective_limits()["limits"][t["cls"]] and not (
                     t["cls"] == "heavy" and (root / "heavy").exists()):
                 break
