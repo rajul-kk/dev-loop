@@ -1,6 +1,8 @@
 """Claude Code hooks for the dev loop: python hooks.py session | bash-guard | memory-check | comment-check | stop |
 pre-compact | stuck (behaviour: README.md)."""
 import json
+import ntpath
+import os
 import re
 import sys
 from datetime import datetime
@@ -32,11 +34,16 @@ HEREDOC = re.compile(r"(?:^|[\s;&|(])(python3?|py|sed|perl|node|cat|tee)(?:\.exe
 # the Bash tool halves every `\\` even inside a quoted heredoc, while a lone `\n` or `C:\Users` arrives intact;
 # an unquoted delimiter also lets bash rewrite `\$`, `` \` `` and a line-ending backslash
 CHANGED = {True: re.compile(r"\\\\"), False: re.compile(r"\\\\|\\\$|\\`|\\$", re.MULTILINE)}
-GIT_WRITE = re.compile(r"\bgit\b(?:\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+))?(?:\s+-c\s+\S+)*\s+(commit|push)\b")
+QUOTED = r""""(?:\\.|[^"\\])*"|'[^']*'"""
+VALUE = rf"""(?:{QUOTED}|[^\s"';&|])+"""
+GIT = rf"\bgit\b((?:\s+(?:-[Cc]\s+{VALUE}|(?!-[Cc]\s)-{VALUE}))*)\s+"    # git and its options before the subcommand
+GIT_WRITE = re.compile(GIT + r"(?:commit|push)\b")
+GIT_DIR = re.compile(rf"\s-C\s*({VALUE})")
 # config block_hand_pushes: pushes are the schedulers' job only, never by hand, in any repo
-HAND_PUSH = re.compile(r"\bgit\b(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+(push|remote\s+(add|set-url))\b|\bgh\s+repo\s+create\b")
+HAND_PUSH = re.compile(GIT + r"(?:push|remote\s+(?:add|set-url))\b|\bgh\s+repo\s+create\b")
 # skipping or redirecting git hooks would bypass gitguard.py, the git-side copy of these rules
 SKIP_HOOKS = re.compile(r"\bgit\b[^\n;&|]*(\s--no-verify\b|core\.hooksPath(=|\s+[^\s-]))", re.IGNORECASE)
+COMMIT_N = re.compile(GIT + rf"commit(?:[ \t]+{VALUE})*?[ \t]+-[aeiopqsvz]*n")    # -n is short for --no-verify
 CD = re.compile(r"\b(?:cd|Set-Location|sl|pushd|Push-Location)\s+(?:-Path\s+|-LiteralPath\s+)?(\"[^\"]+\"|'[^']+'|[^\s;&|]+)",
                 re.IGNORECASE)
 
@@ -58,16 +65,24 @@ def heredoc_with_backslash(cmd):
     return None
 
 
+def step_into(folder, path):
+    """The folder `cd path` leads to from `folder`; a path with a shell variable is returned as it is."""
+    path = os.path.expanduser(path.replace('"', "").replace("'", ""))
+    if os.name == "nt":
+        path = re.sub(r"^/([A-Za-z])(?:/|$)", r"\1:/", path)    # Git Bash's /d/Work
+    return path if "$" in path else ntpath.normpath(ntpath.join(folder, path))
+
+
 def queued_repo_commit(cmd, cwd, repos):
     """The scheduled repo a `git commit`/`git push` in `cmd` would touch, else None."""
     for m in GIT_WRITE.finditer(cmd):
-        target = norm(m.group(1).strip("\"'")) if m.group(1) else None
-        cds = CD.findall(cmd[:m.start()])
-        where = [target] if target else [norm(c.strip("\"'")) for c in cds[-1:]] or [norm(cwd or "")]
-        for w in where:
-            for r in repos:
-                if w == r or w.startswith(r + "/"):
-                    return r
+        where = cwd or ""
+        for path in CD.findall(cmd[:m.start()]) + GIT_DIR.findall(m.group(1)):
+            where = step_into(where, path)
+        where = norm(where)
+        for r in repos:
+            if where == r or where.startswith(r + "/"):
+                return r
     return None
 
 
@@ -89,8 +104,8 @@ def bash_guard(event, repos=None):
     if CFG["block_hand_pushes"] and HAND_PUSH.search(cmd):
         return deny("Blocked by the push hook: pushes and remotes are the schedulers' job, never by hand (the "
                     "commit-queue skill). Queue the commit with queue.py instead.")
-    if SKIP_HOOKS.search(cmd):
-        return deny("Blocked by the hooks guard: --no-verify and core.hooksPath skip the git hooks (gitguard.py). "
+    if SKIP_HOOKS.search(cmd) or COMMIT_N.search(re.sub(QUOTED + '|"(?s:.*)', "x", cmd)):    # an unclosed quote runs to the end
+        return deny("Blocked by the hooks guard: --no-verify (-n) and core.hooksPath skip the git hooks (gitguard.py). "
                     "Queue the commit with queue.py instead.")
     repo = queued_repo_commit(cmd, event.get("cwd"), scheduled_repos() if repos is None else repos)
     if repo:
@@ -173,8 +188,8 @@ def session(event):
     import memlint
     arch = [f"{i} {t}" for i, t, *_ in memlint.lint_entries() if i.startswith("A")]
     text = ("loop.py status at session start:\n" + buf.getvalue() +
-            "\nArchitecture lints (read the full text in architecture-lints.md before designing a gate, task or dry "
-            "run, and list the ones that apply in the design):\n" + "\n".join(arch))
+            ("\nArchitecture lints (read the full text in architecture-lints.md before designing a gate, task or dry "
+             "run, and list the ones that apply in the design):\n" + "\n".join(arch) if arch else ""))
     path, sid8, left = graph_session(event) if event.get("source") == "compact" else (None, "", None)
     if left is not None:
         text += (f"\n\nJust compacted: read {path.parent / 'handoff.md'} ({age(path.parent / 'handoff.md')}) and "
