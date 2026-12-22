@@ -25,7 +25,9 @@ the behaviour.
 | `eventlog.py` | append-only event log shared by jobs and sessions |
 | `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
 | `memlint.py` | drift checks for memory files and the lint lists; ranks the lints that fit given files |
-| `learn.py` | the learning log: incidents, what each taught, lint hits, job timing |
+| `learn.py` | the learning log: incidents, what each taught, lint hits, false alarms, job timing |
+| `autolint.py` | finds mistakes the lints record, by reading code: in the edit hook, or on files and folders |
+| `claimcheck.py` | lists a write-up's numbers that no data file it cites holds |
 | `resume.py` | keeps claims in step with their sessions and resumes a session gone idle with work left |
 | `bench.py` | is the working tree faster than a commit, with the same output, no more memory and no new tangles |
 | `quality.py`, `buildreport.py`, `boundaries.py` | advisory baseline, shared report checks and import rules |
@@ -237,20 +239,44 @@ likely duplicates and tool-named lints without "Enforced by"; `retire` moves one
 `lints --for <files>` ranks lints by the words they share with the files, each weighted by how few lints use it, and
 puts first any lint that names one of the files; it prints the top 15 with the shared words.
 
+## autolint.py and claimcheck.py
+
+`autolint.py` runs in `hooks.py comment-check` after each edit, reporting only on lines the edit wrote, and as a
+command on files or folders (exit 1 if anything is found). It gives advice; it blocks nothing.
+
+| Lint | Flags | Misses |
+|---|---|---|
+| L143 | `subprocess` started with a literal `bash`, `python` or `python3` | a name built at run time, `shell=True` |
+| L162 | `config.get(...) or {}` (or `[]`), where false, 0 and "" pass as absent | other validators |
+| L72 | a shell script of two or more steps where nothing notices a failed one | a pipeline's lost exit code, tools that log an error and exit 0 |
+| L83 | an edited file that a pin file (`*pins*.json`, `.sha256` or `.txt`, up to three folders below the project root, `record/` skipped) lists under another hash; edit hook only | pins kept elsewhere, projects rooted at the home folder or a drive, edits made from a shell |
+
+**A new check goes in only if** it fires on the recorded mistake, stays quiet on its fix (both in
+`test_autolint.py`), and its hits on the existing repos, read one by one, are mostly real. A check for L29 (`all()`
+over rows that may be empty) was left out: all ten hits were correct code.
+
+`claimcheck.py <doc.md...>` takes each decimal outside code from the write-up and looks for it in the data files the
+write-up cites in backticks (`.json`, `.jsonl`, `.csv`, `.tsv`, `.txt`, `.log`), at its printed precision, as it is or
+as a percentage, and with the same sign when the text writes one. It lists the numbers found nowhere and the files it
+could not read, and exits 1 if there are any. A listed number may be derived or cited another way: look it up. A match
+is not proof. With each matching number's last digit place shifted by 1 to 9, over two projects' write-ups, it caught 88% of the wrong numbers of 4 or more digits, 59% of
+3 and 28% of 1 or 2, so matches under 4 digits are counted as weak.
+
 ## learn.py
 
 One JSON line per record in `learn_log` (default `~/.devstack/learning.jsonl`; never rotated, unlike the event log):
 
 | Record | Written by | Holds |
 |---|---|---|
-| incident | `finding` (a fixed review blocker or should), `scan` (in each `loop.py status`: a FAIL verdict or an `end` with rc other than 0 in the last 7 days of the event log, once per job and kind) | id, source, what, repo, severity |
+| incident | `finding` (a fixed review blocker or should), `scan` (in each `loop.py status`: a FAIL verdict or an `end` whose rc is not 0, `changed`, `no-slot` or `cancelled`, in the last 7 days of the event log, once per job and kind) | id, source, what, repo, severity |
 | decision | `decide`, or `finding` naming an existing lint | the incident, `lint` (new), `widened`, `missed` (an existing lint should have caught it: a repeat) or `none` with why; a lint id must exist |
-| hit | `hooks.py` when bash-guard denies an L15 heredoc or comment-check flags L145 | lint, where |
+| hit | `hooks.py` when bash-guard denies an L15 heredoc or comment-check flags L145 or an `autolint.py` lint | lint, where |
+| false | `false <Lnn> "<why>"`, when an automatic check flagged correct work | lint, why |
 | timing | `slots.py release` after a run that exited 0 (`with_slot.sh` passes the exit code), or `holders` dropping a job past twice its estimate | job, class, expected and actual minutes |
 | peak | `launch.py` after every run, failed ones included | job, peak GB, exit code |
 
-`report` (and the status line) gives open incidents and the oldest age, repeats per lint in 30 days, hook hits in 30
-days, the enforced share of all lints, "make a check" (lints missed twice or more that no tool enforces) and, per job
+`report` (and the status line) gives open incidents and the oldest age, repeats per lint in 30 days (an incident counts once per lint), hook hits in 30
+days, checks that are often wrong (two or more false alarms, at least a third of the hits: narrow or drop them), the enforced share of all lints, "make a check" (lints missed twice or more that no tool enforces) and, per job
 class, the median actual/expected time.
 
 ## resume.py
@@ -377,7 +403,7 @@ folder, a dangling link, a skill devloop names that doesn't exist or one devloop
 | `hooks.py rules [part]` | plugin installs only: puts the always-on rules (`ALWAYS.md`, or `<part>/ALWAYS.md` for an add-on) into the session context, filled in with the configured `tools_dir` and `skills_dir` (`~/.devstack.json` first, else this copy's); notes an add-on that `modules` does not yet name, and a missing `LOCAL.md` |
 | `hooks.py bash-guard` | denies a python/sed/perl/node/cat/tee heredoc whose body holds a backslash sequence that arrives changed (the Bash tool halves every `\\`, even under a quoted delimiter; an unquoted one also lets bash rewrite `\$`, `` \` `` and a line-ending backslash; a lone `\n` or `C:\Users` arrives intact), a hand `git commit`/`push` in a queued repo, and, with `block_hand_pushes`, any hand push, remote change or repo creation |
 | `hooks.py memory-check` | runs memlint after a write under a memory folder |
-| `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145) |
+| `hooks.py comment-check` | after an Edit/Write of a code file, tells the agent to trim a docstring over 3 lines under a def or class (Python), a comment narrating history or reviews (dates, "changed from", "per the review"), or comment-only lines over a quarter of 15+ lines (lint L145); then reports what `autolint.py` finds in the lines written |
 | `hooks.py stop` | for a session that claimed or ended a task in the project's `tasks.json` (nearest one above `cwd`, else the config's `tasks`; claims end in the first 8 characters of the session id, `done` records `ended_by`): refuses the stop while it holds a live claim or an agent task is free (todo and ready, or running on an expired claim), naming them, unless the owner has paused everything or this project (a `pause` flag) or the last message has a `Stopping: <reason>` line; at most `stop_nudges` (8) nudges in a row without progress (a claim or `ended_by` change resets the count), kept under a lock in `stop-nudges.json` beside the event log; a session with a background task running (such as `eventlog.py wait`) may stop, since Claude Code wakes it when that task exits; each nudge, wait and reasoned stop is an event-log line |
 | `hooks.py pre-compact` | for the same sessions: writes `handoff-auto-<session8>.md` beside `tasks.json` (held and free tasks, `handoff.md` age, the last three assistant messages from the transcript) and prints text Claude Code adds to the compaction prompt. It does not block: Claude Code compacts anyway once the context is too long. After compaction, `session` points the same session at `handoff.md` and its own snapshot |
 | `hooks.py stuck` | on a failed tool call (`PostToolUseFailure`): counts identical calls (tool and input) per session in `stuck.json` beside the event log; on the 3rd failure, and every 3rd after, tells the agent not to rerun it unchanged; the 3rd opens a `stuck` incident in the learning log |
@@ -461,7 +487,7 @@ an answer typed there goes to the thread as a message instead of to the records.
 
 ## stackconfig.py and stalelock.py
 
-`stackconfig` reads `~/.devstack.json` (or `$DEVSTACK_CONFIG`) over defaults under the home folder; unknown keys
+`stackconfig` reads `~/.devstack.json` (or `$DEVSTACK_CONFIG`) over defaults under the home folder; values of the wrong type (except `loop`, which falls back to the full loop) and unknown keys
 are an error, so a typo can't fall back to a default silently. `loop_steps` resolves the owner's `loop` (a preset
 from `LOOP_PRESETS` plus step overrides) over the full loop; an invalid value gets the full loop, and `strict`
 raises instead (onboarding's check). `agents for triage` returns no one while `triage` is off. `stalelock` holds OS file locks (`taskgraph.locked`, services) and,
