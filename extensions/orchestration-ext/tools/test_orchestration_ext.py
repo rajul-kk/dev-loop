@@ -81,7 +81,9 @@ def test_ps_joins_sessions_agents_handoffs_jobs_and_services_without_writing(gra
     stale.write_text(json.dumps({"id": "s1", "job": "j", "cls": "medium", "ram_gb": 2, "expected_min": 1,
                                  "pid": None, "start": "2026-01-01T00:00:00"}), encoding="utf-8")
     monkeypatch.setattr(services, "view", lambda now=None: 1 / 0)
+    monkeypatch.setattr(ps.dispatch, "waiting", lambda root: [{"job": "next", "cls": "light", "ram_gb": 1.0}])
     rows = {(r[0], r[1]): r for r in ps.rows()}
+    assert rows["queued", "next"][3:] == ("waiting", "light 1 GB")
     assert rows["session", "opus:abcd1234"][2:] == ("proj", "running", "holds a; waits on a-review")
     assert rows["claim", "rev:thread12"][3:] == ("no session here PAUSED", "holds b")
     assert rows["agent", "rev"][3:] == ("in service PAUSED", "reviewer via thread 12; has a-review, other-review")
@@ -325,6 +327,9 @@ def test_release_only_switches_tested_compatible_versions(tmp_path, monkeypatch)
     assert not pointer.exists()
     devloop.main(args + ["activate", "one"])
     assert run() == f"v1 {root / 'bin'}"
+    for name in ("hook.sh", "with_slot.sh"):
+        script = subprocess.check_output([sys.executable, "-B", str(root / "bin" / "release_entry.py"), f"x/{name}"], text=True)
+        assert script == (root / "versions" / "one" / name).as_posix()
     cfg.write_text('{"tools_dir":"stable-alias"}')
     assert run() == "v1 stable-alias"
     cfg.write_text("{}")

@@ -21,7 +21,7 @@ from stalelock import try_lock
 
 SOURCE = Path(__file__).resolve().parents[3] / "tools"
 SHELL = """#!/bin/bash
-script=$(python "$(dirname "$0")/release_entry.py") || exit 1
+script=$(python "$(dirname "$0")/release_entry.py" "$0") || exit 1
 exec bash "$script" "$@"
 """
 
