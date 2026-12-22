@@ -2,10 +2,13 @@
 
 CLI: python learn.py finding <repo> <blocker|should> "<what>" [Lnn|new] | scan | open | report
                    | decide <incident> <lint|widened|missed> <Lnn> "<why>" | decide <incident> none "<why>"
+                   | false <Lnn> "<why>"    (an automatic check flagged correct work)
 """
 import json
+import re
 import sys
 import uuid
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
@@ -14,6 +17,7 @@ from stackconfig import CFG
 
 LOG = Path(CFG["learn_log"])
 OUTCOMES = ("lint", "widened", "missed", "none")
+NOT_FAILED = ("0", "changed", "no-slot", "cancelled")    # the last two never ran
 
 
 def now():
@@ -68,6 +72,12 @@ def hit(lint, where, log=None):
     append({"kind": "hit", "lint": lint, "where": str(where)}, log)
 
 
+def false_alarm(lint, why, log=None):
+    if not re.fullmatch(r"[LA]\d+", lint):
+        raise SystemExit(f"{lint} is not a lint id")
+    append({"kind": "false", "lint": lint, "why": why}, log)
+
+
 def timing(job, cls, expected_min, actual_min, log=None):
     append({"kind": "timing", "job": job, "cls": cls, "expected_min": float(expected_min),
             "actual_min": round(float(actual_min), 1)}, log)
@@ -102,7 +112,7 @@ def scan(events=None, log=None):
                 except (KeyError, ValueError):
                     continue
                 fail = "FAIL" if e.get("verdict") == "FAIL" else "rc" if e.get("event") == "end" else None
-                failed = fail == "FAIL" or (fail == "rc" and str(e.get("rc", "0")) not in ("0", "changed"))
+                failed = fail == "FAIL" or (fail == "rc" and str(e.get("rc", "0")) not in NOT_FAILED)
                 key = f"{e.get('job')}|{fail}"
                 if at >= since and failed and key not in seen:
                     seen.add(key)
@@ -117,19 +127,24 @@ def open_incidents(log=None):
     return [r for r in recs if r.get("kind") == "incident" and r["id"] not in done]
 
 
+def repeats(recs):
+    """The first "missed" decision per incident and lint: `finding` and a later `decide` can both record one."""
+    first = {}
+    for r in recs:
+        if r.get("kind") == "decision" and r.get("outcome") == "missed":
+            first.setdefault((r["ref"], r["lint"]), r)
+    return list(first.values())
+
+
 def report(log=None, days=30, entries=None):
     import memlint
     recs, cut = records(log), (now() - timedelta(days=days)).isoformat()
     entries = memlint.lint_entries() if entries is None else entries
     manual = {e[0] for e in entries if e[2] == "manual"}
-    missed, hits, misses_all = {}, {}, {}
-    for r in recs:
-        if r.get("kind") == "decision" and r.get("outcome") == "missed":
-            misses_all[r["lint"]] = misses_all.get(r["lint"], 0) + 1
-            if r["t"] >= cut:
-                missed[r["lint"]] = missed.get(r["lint"], 0) + 1
-        elif r.get("kind") == "hit" and r["t"] >= cut:
-            hits[r["lint"]] = hits.get(r["lint"], 0) + 1
+    again = repeats(recs)
+    misses_all = Counter(r["lint"] for r in again)
+    missed = Counter(r["lint"] for r in again if r["t"] >= cut)
+    hits, wrong = (Counter(r["lint"] for r in recs if r.get("kind") == k and r["t"] >= cut) for k in ("hit", "false"))
     ratios = {}
     for r in recs:
         if r.get("kind") == "timing" and r["expected_min"] > 0:
@@ -139,6 +154,7 @@ def report(log=None, days=30, entries=None):
     return {"open": [(r["id"], r["what"][:90]) for r in opened],
             "oldest_days": (now() - datetime.fromisoformat(oldest)).days if oldest else None,
             "repeats": missed, "hits": hits,
+            "noisy": sorted(i for i, n in wrong.items() if n >= 2 and 3 * n >= hits[i]),
             "make_check": sorted(lint for lint, n in misses_all.items() if n >= 2 and lint in manual),
             "enforced": (len(entries) - len(manual), len(entries)),
             "timing": {c: (len(v), round(median(v), 2)) for c, v in ratios.items()}}
@@ -150,6 +166,7 @@ def summary(r):
             f" | repeats 30 d: {sum(r['repeats'].values())} | hook hits 30 d: {sum(r['hits'].values())}"
             f" | enforced {r['enforced'][0]}/{r['enforced'][1]}" +
             (f" | make a check: {', '.join(r['make_check'])}" if r["make_check"] else "") +
+            (f" | often wrong, narrow or drop: {', '.join(r['noisy'])}" if r["noisy"] else "") +
             "".join(f" | {c} jobs actual/expected x{m} (n={n})" for c, (n, m) in r["timing"].items()))
 
 
@@ -164,6 +181,10 @@ def main(argv):
         if len(argv) != 4 + len(lint):
             raise SystemExit(__doc__)
         decide(argv[1], argv[2], lint[0] if lint else None, argv[-1])
+    elif cmd == "false":
+        if len(argv) != 3:
+            raise SystemExit(__doc__)
+        false_alarm(argv[1], argv[2])
     elif cmd == "scan":
         print("new incidents:", ", ".join(scan()) or "none")
     elif cmd == "open":

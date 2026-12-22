@@ -187,12 +187,12 @@ def learning_view(now=None):
     """The learning log in numbers: open lessons, repeats, automatic checks, job estimates, and eight weekly counts."""
     import learn
     rep, recs, now = learn.report(), learn.records(), now or learn.now()
-    weeks = []
+    weeks, again = [], learn.repeats(recs)
     for i in range(8, 0, -1):
         lo, hi = (now - timedelta(weeks=i)).isoformat(), (now - timedelta(weeks=i - 1)).isoformat()
         got = [r for r in recs if lo <= r.get("t", "") < hi]
         weeks.append({"start": lo[:10], "found": sum(r.get("kind") == "incident" for r in got),
-                      "repeats": sum(r.get("kind") == "decision" and r.get("outcome") == "missed" for r in got),
+                      "repeats": sum(lo <= r["t"] < hi for r in again),
                       "lessons": sum(r.get("kind") == "decision" and r.get("outcome") in ("lint", "widened")
                                      for r in got)})
     return {"open": len(rep["open"]), "oldest_days": rep["oldest_days"], "repeats": sum(rep["repeats"].values()),

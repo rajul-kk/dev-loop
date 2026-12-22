@@ -67,6 +67,10 @@ def load(path=None):
         unknown = sorted(set(mine) - set(DEFAULTS))
         if unknown:
             raise ValueError(f"{path}: unknown keys {unknown}; known: {sorted(DEFAULTS)}")
+        for key in sorted(set(mine) - {"loop"}):    # loop_steps() runs the full loop on a bad value
+            want = type(DEFAULTS[key])
+            if type(mine[key]) is not want and not (want is float and type(mine[key]) is int):
+                raise ValueError(f"{path}: {key}: expected {want.__name__}, got {mine[key]!r}")
         cfg.update(mine)
     return cfg
 
