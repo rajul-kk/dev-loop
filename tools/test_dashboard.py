@@ -154,6 +154,20 @@ def test_dashboard_malformed_tasks_is_an_error_on_that_project(tmp_path):
     assert "error" in view and view["tasks"] == {}
 
 
+def test_questions_show_for_projects_without_tasks_or_not_opted_in(graph, monkeypatch):
+    empty = graph.parent.with_name("empty") / "tasks.json"
+    empty.parent.mkdir()
+    empty.write_text('{"tasks": {}, "ambitions": {}}', encoding="utf-8")
+    empty.with_name("handoff.md").write_text("Owner: which venue\n", encoding="utf-8")
+    monkeypatch.setattr(dashboard.onboard.resume, "graphs", lambda now=None: [graph, empty])
+    state = dashboard.State(str(graph))
+    for modules, opted in (([], []), (["orchestration-ext"], [str(empty.parent)])):
+        monkeypatch.setitem(stackconfig.CFG, "modules", modules)
+        monkeypatch.setitem(stackconfig.CFG, "orchestration", opted)
+        asked = [d["text"] for d in state.snapshot(refresh=True)["inbox"]["decisions"]]
+        assert any("which venue" in t for t in asked) and any("pick option A" in t for t in asked), modules
+
+
 def test_mcp_server_shows_the_page_and_tells_the_model_little(graph):
     ask = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
            {"method": "notifications/initialized"},

@@ -43,7 +43,7 @@ def test_output_that_varies_in_the_old_code_cannot_prove_anything():
 def repo(tmp_path, monkeypatch):
     top = tmp_path / "proj"
     top.mkdir()
-    (top / "work.py").write_text("import time\ntime.sleep(0.5)\nprint('answer')\n", encoding="utf-8")
+    (top / "work.py").write_text("import time\ntime.sleep(1.5)\nprint('answer')\n", encoding="utf-8")
     (top / "bench.json").write_text(json.dumps({"work": {"cmd": [sys.executable, "work.py"]}}), encoding="utf-8")
     for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
         subprocess.run(["git", "-C", str(top), *args], check=True, capture_output=True)
@@ -57,7 +57,7 @@ def test_a_faster_working_tree_wins_and_is_logged(repo, capsys):
     assert json.loads(capsys.readouterr().out)["verdict"] == "faster"
     event = eventlog.tail(0)[-1]
     assert (event["job"], event["event"], event["name"]) == ("bench", "faster", "work")
-    assert event["seconds"]["before"] > 0.5 > event["seconds"]["after"]
+    assert event["seconds"]["before"] - event["seconds"]["after"] > 0.75
 
 
 def test_each_side_runs_its_own_program_and_never_borrows_the_other_sides(repo):

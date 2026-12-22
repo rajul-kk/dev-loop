@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,7 @@ import learn  # noqa: E402
 import memlint  # noqa: E402
 import receipts  # noqa: E402
 import slots  # noqa: E402
-from stalelock import lock_held  # noqa: E402
+from stalelock import lock_held, try_lock  # noqa: E402
 import taskgraph  # noqa: E402
 
 
@@ -108,7 +109,7 @@ def test_untangle_receipt_records_graph_counts_before_and_after(repo, tmp_path, 
     before = codegraph.counts(repo, "HEAD")
     assert before["files"] == 5 and before["eager_cycles"] == 0 and before["hidden"] >= 1
     (repo / "pkg" / "core.py").write_text("from .user import Z\nX = 1\n")      # core <-> user: a new eager cycle
-    (repo / "pkg" / "extra.py").write_text("")                                 # new, untracked: still counted
+    (repo / "pkg" / "éxtra.py").write_text("")                                 # new, untracked: still counted
     after = codegraph.counts(repo)
     assert after["files"] == 6 and after["eager_cycles"] == 1 and codegraph.counts(repo, "HEAD") == before
     monkeypatch.chdir(repo)
@@ -130,6 +131,33 @@ def test_untangle_receipt_records_graph_counts_before_and_after(repo, tmp_path, 
 
 
 # ---- 4 event log ----
+def test_events_survive_a_reader_at_rotation_and_atomic_writes_wait_for_one(tmp_path):
+    log, doc = tmp_path / "events.jsonl", tmp_path / "doc.json"
+    log.write_text("x" * eventlog.ROTATE_BYTES + chr(10), encoding="utf-8")
+    with open(log, "rb"):
+        eventlog.emit("j", "end", log=log)
+    assert eventlog.tail(1, log)[0]["job"] == "j"
+    doc.write_text("old", encoding="utf-8")
+    reader = open(doc, "rb")  # noqa: SIM115
+    threading.Timer(0.2, reader.close).start()
+    taskgraph.write_atomic(doc, "new")
+    assert doc.read_text(encoding="utf-8") == "new"
+
+
+def test_two_writers_at_the_size_limit_rotate_once(tmp_path, monkeypatch):
+    log, old = tmp_path / "events.jsonl", tmp_path / "events.1.jsonl"
+    log.write_text("x" * eventlog.ROTATE_BYTES + chr(10), encoding="utf-8")
+    real = eventlog.os.replace
+
+    def another_writer_first(path):
+        real(log, old)
+        log.write_text("{}" + chr(10), encoding="utf-8")
+        return try_lock(path)
+    monkeypatch.setattr(eventlog, "try_lock", another_writer_first)
+    eventlog.emit("j", "end", log=log)
+    assert old.stat().st_size > eventlog.ROTATE_BYTES and len(log.read_text(encoding="utf-8").splitlines()) == 2
+
+
 def test_events_state_and_rotation(tmp_path, monkeypatch):
     log = tmp_path / "ev.jsonl"
     eventlog.emit("g1", "start", log=log, kit="ihp")
@@ -161,14 +189,20 @@ def test_acquire_release_and_heavy_dir(tmp_path):
     assert slots.release(sid, root=tmp_path) and not (tmp_path / "heavy").exists()
 
 
-def test_stale_holders_are_dropped(tmp_path):
+def test_stale_holders_are_dropped(tmp_path, monkeypatch):
     (tmp_path / "slots").mkdir()
     old = dict(id="old", job="j", cls="medium", ram_gb=1, expected_min=1, pid=None,
                start=(datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds"))
     dead = dict(old, id="dead", pid=999999, start=datetime.now().isoformat(timespec="seconds"))
     for h in (old, dead):
         (tmp_path / "slots" / f"{h['id']}.json").write_text(json.dumps(h))
-    assert slots.holders(tmp_path) == []
+    late = dict(old, id="late", pid=999999)
+    (tmp_path / "slots" / "late.json").write_text(json.dumps(late))
+    assert {h["id"]: h["stale"] for h in slots.holders(tmp_path, prune=False)} == {
+        "old": "overdue", "dead": "process gone", "late": "process gone"}
+    timed = []
+    monkeypatch.setattr(slots, "_record_timing", lambda h, now: timed.append(h["id"]))
+    assert slots.holders(tmp_path) == [] and timed == ["old"]                     # when a dead one ended is unknown
 
 
 def test_a_tick_with_nothing_queued_clears_a_dead_holder(tmp_path):
@@ -460,6 +494,24 @@ REPOS = ["d:/work/proj/repo-a", "d:/work/repob"]
     ("git -c core.hooksPath=/dev/null commit -m x", "D:/Work/unqueued", "queue"),
     ("git config --get core.hookspath", "D:/Work/unqueued", None),                    # a read is fine
     ("git config core.hooksPath .nohooks", "D:/Work/unqueued", "queue"),
+    ("cd repo-a && git commit -m x", "D:/Work/proj", "queue"),                        # relative paths
+    ("cd tests && git commit -m x", "D:/Work/RepoB", "queue"),
+    ("cd .. && git -C repo-a commit -m x", "D:/Work/proj/other", "queue"),
+    ("cd ../other && git commit -m x", "D:/Work/proj/repo-a", None),
+    ("cd $ELSEWHERE && git commit -m x", "D:/Work/RepoB", None),                      # unknown: gitguard decides
+    ("git --no-pager -c user.name='a b' commit -m x", "D:/Work/RepoB", "queue"),
+    ("git -C commit status", "D:/Work/RepoB", None),
+    ("git -C 'D:/Work/my repo' push", "C:/", "queue"),
+    ("git --no-pager remote add origin u", "C:/", "queue"),
+    ("git commit -n -m x", "D:/Work/unqueued", "queue"),                              # short for --no-verify
+    ("git commit -m 'a; b' -an", "D:/Work/unqueued", "queue"),
+    ("git commit -m 'use head -n 3' | head -n 3", "D:/Work/unqueued", None),
+    ("git commit -m x\nhead -n 3 f; git log -n 3", "D:/Work/unqueued", None),
+    ("git commit -m 'fix: catch git commit -n'", "D:/Work/unqueued", None),
+    ('git commit -m "use \\"head -n 3\\" here"', "D:/Work/unqueued", None),
+    ('git commit -m "10\\" screen" -n', "D:/Work/unqueued", "queue"),
+    ('git -c a="b\\"c" commit -m x', "D:/Work/RepoB", "queue"),
+    ("git -C'D:/Work/RepoB' commit -m x", "C:/", "queue"),
 ])
 def test_bash_guard(cmd, cwd, blocked, monkeypatch):
     monkeypatch.setitem(hooks.CFG, "block_hand_pushes", True)
@@ -585,6 +637,8 @@ def test_install_hooks_use_its_own_python_and_dropping_a_module_unlinks_it(tmp_p
 def test_plugin_manifests_match_the_tree_and_carry_every_install_hook():
     import install
     import pack
+    if not (pack.ROOT / "core").is_dir():
+        return                                                       # a staged release holds the core only
     assert pack.main(["--check"]) == 0
     core = next(p for p in pack.manifests()[".claude-plugin/marketplace.json"]["plugins"] if p["name"] == "devloop")
     commands = [h["command"] for es in core["hooks"].values() for e in es for h in e["hooks"]]
@@ -634,6 +688,44 @@ def test_install_modules_none_drops_every_module_from_the_cli(tmp_path, monkeypa
     monkeypatch.setenv("DEVSTACK_CONFIG", str(conf))
     assert install.main(["--modules", "none"]) == 0
     assert f"would unlink {acct / 'skills' / 'jobs'}" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git Bash paths")
+def test_bash_guard_follows_git_bash_drive_paths():
+    assert hooks.queued_repo_commit("cd /d && cd Work/RepoB && git commit -m x", "C:/", REPOS)
+    assert hooks.queued_repo_commit("cd /d/Work/RepoB && git commit -m x", "C:/", REPOS)
+    assert not hooks.queued_repo_commit("cd /d && git commit -m x", "D:/Work/RepoB", REPOS)
+
+
+def test_a_folder_moved_aside_comes_back_when_its_link_fails(tmp_path, monkeypatch):
+    import install
+    mine = tmp_path / "acct" / "skills" / "gate"
+    mine.mkdir(parents=True)
+    (mine / "SKILL.md").write_text("mine", encoding="utf-8")
+    monkeypatch.setattr(install, "make_link", lambda p, target: 1 / 0)
+    done = []
+    with pytest.raises(ZeroDivisionError):
+        install.apply([{"do": "replace-copy", "path": str(mine), "target": "x"}], tmp_path / "bk", done)
+    record = tmp_path / "rec.json"
+    record.write_text(json.dumps({"steps": done}), encoding="utf-8")
+    install.rollback(record)
+    assert (mine / "SKILL.md").read_text(encoding="utf-8") == "mine"
+
+
+def test_an_install_that_fails_midway_still_leaves_a_rollback_record(tmp_path, monkeypatch):
+    import install
+    root, acct, cfg = _stack(tmp_path)
+    monkeypatch.setattr(install, "STATE", tmp_path / "state")
+    conf = tmp_path / "devstack.json"
+    conf.write_text(json.dumps(dict(cfg, commit_schedule=str(tmp_path / "none"), instruction_files=[])), encoding="utf-8")
+    monkeypatch.setenv("DEVSTACK_CONFIG", str(conf))
+    steps = [{"do": "mkdir", "path": str(tmp_path / "made")}, {"do": "mkdir", "path": str(tmp_path / "no" / "parent")}]
+    monkeypatch.setattr(install, "setup_steps", lambda *a: steps)
+    with pytest.raises(FileNotFoundError):
+        install.main(["--apply"])
+    [record] = (tmp_path / "state").glob("install-*.json")
+    install.rollback(record)
+    assert not (tmp_path / "made").exists()
 
 
 def test_skillcheck_flags_unknown_module_and_missing_local(tmp_path):
@@ -1147,6 +1239,16 @@ def test_comment_check_flags_long_docstrings_narration_and_density():
     assert learn.report(entries=[])["hits"] == {"L145": 1}
 
 
+def test_session_status_works_without_lint_files(tmp_path, monkeypatch):
+    import loop
+    import memlint
+    monkeypatch.setattr(loop, "main", lambda argv: print("status ok"))
+    real = memlint.lint_entries
+    monkeypatch.setattr(memlint, "lint_entries", lambda: real(tmp_path))
+    text = hooks.session({})["hookSpecificOutput"]["additionalContext"]
+    assert "status ok" in text and "Architecture lints" not in text
+
+
 # ---- learning log ----
 def test_findings_decisions_and_the_report(tmp_path):
     log, known = tmp_path / "l.jsonl", {"L1", "L2"}
@@ -1157,6 +1259,9 @@ def test_findings_decisions_and_the_report(tmp_path):
     assert [r["id"] for r in learn.open_incidents(log)] == [a]
     with pytest.raises(SystemExit, match="not a lint id"):
         learn.decide(a, "lint", "L9", "new lint", log, known)
+    for short in (["lint", "L1"], ["none"], ["none", "two", "words"]):
+        with pytest.raises(SystemExit, match="CLI"):
+            learn.main(["decide", a, *short])
     learn.decide(a, "widened", "L2", "same class as L2", log, known)
     learn.hit("L2", "x.py", log)
     learn.timing("g1", "medium", 30, 45, log)
@@ -1246,9 +1351,10 @@ def test_launch_refuses_a_run_whose_files_changed_while_it_queued(launcher, caps
     a = launch.parse([str(d), "j", "light", "0.5", "5", "1", "j.log", "bash", "run.sh", "--pin-me-not"])
     with pytest.raises(SystemExit):
         launch.parse(["--pin", "nope.py", str(d), "j", "light", "0.5", "5", "1", "j.log", "bash", "run.sh"])
-    a.pin = ["stage.py"]                                                        # imported by run.sh, not named
+    (d.parent / "shared.py").write_text("", encoding="utf-8")
+    a.pin = ["stage.py", "../shared.py"]                                        # imported by run.sh, not named
     pinned = launch.pins(a)
-    assert sorted(Path(p).name for p in pinned) == ["run.sh", "stage.py"] and a.cmd[-1] == "--pin-me-not"
+    assert sorted(Path(p).name for p in pinned) == ["run.sh", "shared.py", "stage.py"] and a.cmd[-1] == "--pin-me-not"
     (d / "stage.py").write_text("v = 2\n", encoding="utf-8")                   # edited while the job waited
     assert launch.work(a, "r1", pinned) == 1
     assert run_events("r1") == ["end"] and eventlog.tail(1)[0]["rc"] == "changed"
