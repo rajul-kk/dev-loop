@@ -167,14 +167,26 @@ def comment_check(event):
     path = str(ti.get("file_path", ""))
     text = "\n".join([ti.get("content") or "", ti.get("new_string") or ""] +
                      [e.get("new_string", "") for e in ti.get("edits") or []])
-    found = comment_problems(path, text)
-    if not found:
-        return None
+    import autolint
     import learn
-    learn.hit("L145", path)
-    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
-        f"comment-check on {path} (devloop step 2: a one-line docstring, plus usage for scripts; a comment only "
-        "where the code can't say why; no history or review narration). Trim now:\n- " + "\n- ".join(found[:8]))}}
+    out = []
+    if found := comment_problems(path, text):
+        learn.hit("L145", path)
+        out.append(f"comment-check on {path} (devloop step 2: a one-line docstring, plus usage for scripts; a comment "
+                   "only where the code can't say why; no history or review narration). Trim now:\n- " +
+                   "\n- ".join(found[:8]))
+    try:
+        known = autolint.check_edit(path, text)
+    except Exception as exc:  # noqa: BLE001  the comment findings must still get through
+        known = []
+        print(f"hooks.py autolint: {type(exc).__name__}: {exc}", file=sys.stderr)
+    if known:
+        for lint in sorted({i for i, _ in known}):
+            learn.hit(lint, path)
+        out.append(f"autolint on {path}: mistakes made before. Fix them now, or if one is wrong here run "
+                   f'`python {(HERE / "learn.py").as_posix()} false <Lnn> "<why>"`:\n- ' +
+                   "\n- ".join(f"{i} {msg}" for i, msg in known[:8]))
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(out)}} if out else None
 
 
 def session(event):
