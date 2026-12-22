@@ -1007,6 +1007,24 @@ def test_resume_finds_idle_sessions_skips_parked_ones_and_launches_once(graph, t
     assert cwd == str(graph.parent) and env["AGENT_HOME"] == str(acct)
 
 
+def test_a_session_whose_folder_is_gone_does_not_block_the_next_one(graph, tmp_path, monkeypatch, capsys):
+    import resume
+    taskgraph.claim(graph, "b", "opus:beef0000")
+    proj = tmp_path / "acct" / "projects" / "p"
+    proj.mkdir(parents=True)
+    now = datetime.now()
+    for sid, cwd, idle in (("abcd1234", tmp_path / "gone", 60), ("beef0000", graph.parent, 90)):
+        tr = proj / f"{sid}-full.jsonl"
+        tr.write_text(json.dumps({"cwd": str(cwd)}) + "\n", encoding="utf-8")
+        os.utime(tr, (now.timestamp() - idle * 60,) * 2)
+    monkeypatch.setitem(resume.CFG, "account_dirs", [str(tmp_path / "acct")])
+    monkeypatch.setitem(resume.CFG, "resume_cmd", [sys.executable, "-c", ""])
+    monkeypatch.setattr(resume, "running_cmdlines", lambda: "")
+    assert [d[0] for d in resume.due(graph, now)] == ["abcd1234", "beef0000"]
+    assert resume.run([graph], now) == "beef0000"
+    assert "abcd1234 not launched: its folder is gone" in capsys.readouterr().err
+
+
 def test_upkeep_renews_live_sessions_claims_and_releases_ended_ones(graph, tmp_path, monkeypatch):
     import resume
     acct = tmp_path / "acct" / "projects" / "p"

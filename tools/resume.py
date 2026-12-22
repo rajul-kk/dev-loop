@@ -189,6 +189,9 @@ def run(paths, now=None):
             continue
         session, cwd, account = identity(tr)
         cwd = cwd or str(Path(path).parent)
+        if not Path(cwd).is_dir():    # a harness finds a session by its folder, so no other one will do
+            print(f"{sid8} not launched: its folder is gone ({cwd})", file=sys.stderr)
+            continue
         prompt = PROMPT.format(snap=hooks.snapshot_path(Path(path), sid8), tasks=Path(path).as_posix())
         fill = dict(session=session, prompt=prompt, cwd=cwd, account=account)
         cmd = [a.format(**fill) for a in CFG["resume_cmd"]]
