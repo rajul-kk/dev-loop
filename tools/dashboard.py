@@ -357,7 +357,7 @@ class State:
         slow = self.slow(refresh)
         errors, now = dict(slow["errors"]), datetime.now()
         projects = [{**project_view(p), "code": self._code.get(p)} for p in slow["project_paths"]]
-        graphs = [Path(p["path"]) / "tasks.json" for p in projects if p["tasks"] or "error" in p]
+        graphs = [g for p in projects if (g := Path(p["path"]) / "tasks.json").is_file()]
         ratios = {c: m for c, (_, m) in (slow["learning"] or {}).get("timing", {}).items()}
         claimed = {t["claim"]["agent"].split(":")[-1][:8] for p in projects for t in p["tasks"].values() if t["claim"]}
         t3 = slow["t3"] or {}

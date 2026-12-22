@@ -26,11 +26,10 @@ owner_tasks = loop.owner_tasks
 questions = loop.handoff_questions
 
 
-def _opted_paths(now, graphs=None):
-    """Opted-in projects' tasks.json among `graphs` (default: every project resume.py finds)."""
+def _opted_paths(now):
+    """Opted-in projects' tasks.json among those resume.py finds."""
     try:
-        found = resume.graphs(now) if graphs is None else graphs
-        return sorted({Path(p).resolve() for p in found if stackconfig.ext_project(Path(p).parent)}), None
+        return sorted({Path(p).resolve() for p in resume.graphs(now) if stackconfig.ext_project(Path(p).parent)}), None
     except Exception as exc:  # noqa: BLE001
         return [], f"Project discovery: {type(exc).__name__}"
 
@@ -64,9 +63,9 @@ def items(now):
 
 
 def structured(now=None, graphs=None):
-    """Unified owner inbox grouped by approvals, decisions, blockers, budgets, flags and errors."""
+    """Owner inbox by group, over `graphs` (default: every opted-in project)."""
     now = now or datetime.now()
-    paths, disc_err = _opted_paths(now, graphs)
+    paths, disc_err = _opted_paths(now) if graphs is None else (graphs, None)
     _, buckets, _ = loop.core_inbox_items(paths, now, pending_fn=handoffs.pending)
     extra = loop.core_blockers(paths, now)
     groups = {
