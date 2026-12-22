@@ -15,8 +15,9 @@ No hand commit or push in a queued repo, and never push, add a remote or create 
 
 1. **Grep** every file for LOCAL's attribution words (case-insensitive) and reword. No AI attribution anywhere: not
    in messages, trailers or files. Strip assistant meta tags from copied pages.
-2. **Split**: at most 3 files per commit (queue.py refuses more), ideally code with its test, a script with its
-   record. Raw outputs stay out; commit a small `record/`.
+2. **One finished piece of work per commit**: code with its test, record and docs, not a commit per file (queue.py's
+   file cap only catches a whole folder queued by mistake). Kept apart: a gate's registration, queued before its run;
+   a fix made after the registration; the result. Raw outputs stay out; commit a small `record/`.
 3. **Message**: conventional (`feat(scope): ...`, `fix: ...`), says what the change does; no internal stage names.
    Per-repo message rules: LOCAL.
 4. **Queue only after every write in the batch succeeded**: queue.py snapshots content now (git hash-object); a

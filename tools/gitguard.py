@@ -64,7 +64,7 @@ def decide(hook, env, repo, sched, refs=(), markers=None, branches=None, ancesto
                 root, *(norm(p.resolve()) for p in Path(sched).iterdir() if p.is_dir())):
             return True, "the commit queue's commit"   # the queue's or a folder pacer's own index
         return False, (f"agent shell ({who}): commits here go through the commit queue: "
-                       f"python {Path(sched) / 'queue.py'} <folder> \"<msg>\" <paths...> (at most 3 files)")
+                       f"python {Path(sched) / 'queue.py'} <folder> \"<msg>\" <paths...>")
     if hook == "pre-push":
         sched_pairs = scheduled_branches(repo, branches)
         pairs = {tuple(p) for p in (plan_for(repo, sched) or {}).get("push", [])} | sched_pairs
