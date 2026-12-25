@@ -124,6 +124,11 @@ with an `end` event carrying the run id, so `eventlog.py wait run:<id>` always w
 runs out, `rc=changed` when a pinned file changed while the job queued (it does not start; relaunch to run the new
 code), `rc=launch-error` with the traceback in the log if the launcher itself fails.
 
+- **Early exit (Windows):** if the first process ends or is killed while others it started still run, the job logs
+  `outlived` and keeps its slot until they finish. `end` then carries the first process's `rc` and `left`: 0 when the
+  rest finished (check the job's own output: their exit codes are not known), or how many were left running because
+  they used under 1% of a core for 5 minutes, which is how a helper left on purpose lets go of the slot. A process that
+  only waits on a container or VM looks the same. Elsewhere the job still ends with its first process.
 - **Pinned files:** every argument that names a file under `<dir>` (the script and its inputs) plus each `--pin`,
   in `<dir>` or not (a module the script imports, a config it reads). Files over 100 MB are pinned by size and
   modification time.
