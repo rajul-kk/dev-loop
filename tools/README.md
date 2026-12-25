@@ -243,6 +243,10 @@ ranges ("L1-Lnn", "A1-Ann") that don't match the lint files, repeated lint ids, 
 likely duplicates and tool-named lints without "Enforced by"; `retire` moves one to `lints-retired.md`.
 `lints --for <files>` ranks lints by the words they share with the files, each weighted by how few lints use it, and
 puts first any lint that names one of the files; it prints the top 15 with the shared words.
+`shape` checks the architecture lints written in four parts (`**Applies when:**`, `**Check:**`, `**Catches:**`,
+`**Not:**`; at most 120 words, history goes to `architecture-lints-notes.md`) and lists the ones still in free text.
+`checked <registration.md>` fails unless the file, or a `draft*.md` beside it, has a "Lints checked" part naming lints
+that exist, with a reason for each. It can't tell a good reason from a poor one; the reviewer does.
 
 ## autolint.py and claimcheck.py
 

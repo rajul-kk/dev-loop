@@ -1,7 +1,7 @@
 """Memory lint: drift in the memory files and lint lists (behaviour: README.md).
 
 CLI: python memlint.py [--fix]   (exit 1 if anything is found)
-     python memlint.py lints | next L|A | prune [logs...] | retire <id> "<why>"
+     python memlint.py lints | next L|A | prune [logs...] | retire <id> "<why>" | shape | checked <registration.md>
 """
 import re
 import sys
@@ -13,6 +13,8 @@ from stackconfig import CFG
 SHARED = Path(CFG["memory_dir"])
 SHINGLE = 14
 ENTRY = re.compile(r"^- \*\*([LA]\d+) (.+?)\*\*(.*?)(?=^- \*\*|^#|\Z)", re.MULTILINE | re.DOTALL)
+PARTS, MAX_WORDS = ("Applies when", "Check", "Catches", "Not"), 120
+CHECKED = re.compile(r"^(#+)?[^\w\n]*Lints checked\b[^\w\n]*", re.MULTILINE | re.IGNORECASE)
 STOP = {"a", "an", "the", "of", "to", "in", "on", "and", "or", "is", "are", "be", "its", "it", "for", "by", "with",
         "from", "that", "not", "no", "every", "each", "one", "only", "before", "after", "as", "at", "never", "than"}
 
@@ -94,6 +96,55 @@ def lint_entries(shared=SHARED, files=None):
             how = re.search(r"Enforced by:? (.+?)(?:\.\s|\.$|$)", body)
             out.append((m.group(1), m.group(2).rstrip("."), how.group(1) if how else "manual", f.name, body))
     return out
+
+
+def shape(shared=SHARED):
+    """(problems in four-part architecture lints, ids of those still in free text)."""
+    bad, old = [], []
+    for i, title, _, _, body in lint_entries(shared, [f for f in [shared / "architecture-lints.md"] if f.exists()]):
+        parts = {k: v.strip(" -") for k, v in re.findall(rf"\*\*({'|'.join(PARTS)}):\*\*(.*?)(?=\*\*[^*]+:\*\*|$)", body)}
+        if not parts:
+            old.append(i)
+            continue
+        bad += [f"{i} has no '{p}' part" for p in PARTS if not parts.get(p)]
+        if (n := len(f"{title} {body}".split())) > MAX_WORDS:
+            bad.append(f"{i} has {n} words, over {MAX_WORDS}: move its history to architecture-lints-notes.md")
+    return bad, old
+
+
+def lints_checked(text, shared=SHARED):
+    """What is wrong with a design's "Lints checked" part: missing, no lint named, an id that does not exist, no reason."""
+    found = [_part_gaps(text, m, shared) for m in CHECKED.finditer(text)]
+    return min(found, key=len) if found else ["no 'Lints checked' part"]
+
+
+def _part_gaps(text, m, shared):
+    level = len(m.group(1) or "#" * 6)
+    part = re.split(rf"^#{{1,{level}}}(?!#)", text[m.end():], maxsplit=1, flags=re.MULTILINE)[0]
+    if not m.group(1):    # a line in running text: its paragraph or the block after it, up to the next bold label, and a table of lints
+        part = re.match(r"\s*(?:(?!\*\*(?![LA]\d)[^*\n]+(?::\*\*|\*\*:)).+\n?)*(?:\s*(?=(?:\|.*\n)+?\|.*\b[LA]\d)(?:\|.*\n?)+)?", part).group(0)
+    ids = re.compile(r"\b[LA]\d{1,3}\b")
+    if not (cited := ids.findall(part)):
+        return ["'Lints checked' names no lint"]
+    known = {e[0] for e in lint_entries(shared, id_files(shared))}
+    out = [f"no such lint: {i}" for i in dict.fromkeys(cited) if i not in known]
+    # ids side by side in one bullet or row (A4/L23, or A7, A9) share the reason that follows them
+    for group in re.finditer(r"\b[LA]\d{1,3}\b(?:(?:[ \t/,&+|`*\u2013-]|\n(?!\s*[-*|])|\band\b)+[LA]\d{1,3}\b)*", part):
+        reason = ids.split(part[group.end():], maxsplit=1)[0]
+        before = part[part.rfind("\n", 0, group.start()) + 1:group.start()]
+        if re.match(r"\s*([|*-]|\d+\.)", before):    # a row or list item may give its reason before the id
+            reason += ids.split(before)[-1]
+        if not re.search(r"[A-Za-z]{3,}", reason):
+            out.append(f"no reason after {', '.join(ids.findall(group.group(0)))}")
+    return out
+
+
+def registration_gaps(path, shared=SHARED):
+    """[] when the registration, or a draft beside it, names the lints it was checked against; else what is wrong."""
+    path = Path(path)
+    found = [lints_checked(f.read_text(encoding="utf-8", errors="replace"), shared)
+             for f in [path, *sorted(f for f in path.parent.glob("draft*.md") if f.is_file())]]
+    return [] if [] in found else next((f for f in found if "no 'Lints checked' part" not in f), found[0])
 
 
 def lints_for(paths, top=15, shared=SHARED):
@@ -203,7 +254,7 @@ def fix_copies(index=SHARED / "INDEX.md", mems=None):
 
 
 def lint():
-    return [*copies(), *ranges(), *duplicates(), *repeated_ids()]
+    return [*copies(), *ranges(), *duplicates(), *repeated_ids(), *shape()[0]]
 
 
 def main():
@@ -218,6 +269,14 @@ def main():
     if cmd == "next":
         print(next_id(args[0].upper()))
         return
+    if cmd == "shape":
+        bad, old = shape()
+        print("\n".join([*bad, f"{len(old)} architecture lints are not in the four-part form yet: {', '.join(old)}"]))
+        sys.exit(1 if bad else 0)
+    if cmd == "checked":
+        gaps = registration_gaps(args[0])
+        print("\n".join(gaps) or "lints named, each with a reason")
+        sys.exit(1 if gaps else 0)
     if cmd == "prune":
         print("\n".join(prune(logs=args or None)) or "nothing to prune")
         return
