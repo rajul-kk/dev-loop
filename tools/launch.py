@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import traceback
 import uuid
 from pathlib import Path
@@ -25,6 +26,7 @@ import slots  # noqa: E402
 DEFAULT_GB = {"light": 1.0, "medium": 3.0, "heavy": 8.0}
 HEADROOM = 1.25
 HASH_MAX_BYTES = 100 * 2 ** 20  # bigger inputs are pinned by size and mtime: hashing them twice would delay the run
+POLL_S, IDLE_POLLS = 5, 60  # processes left behind that stay under 1% of a core for this many polls are helpers, not work
 
 
 def parse(argv):
@@ -108,7 +110,7 @@ def spawn(cmd, cwd=None, out=subprocess.DEVNULL, env=None):
 
 
 def work(a, run, pinned):
-    log, sid = Path(a.dir, a.log), None
+    log, sid, late = Path(a.dir, a.log), None, {}
     log.parent.mkdir(parents=True, exist_ok=True)
 
     def end(rc, note=None, **details):
@@ -116,6 +118,11 @@ def work(a, run, pinned):
             log.write_text(note + "\n", encoding="utf-8")
         eventlog.emit(a.job, "end", rc=str(rc), run=run, out=str(log), **details)
         return 0 if rc == 0 else 1
+
+    def outlived(rc, left):
+        if not late:
+            eventlog.emit(a.job, "outlived", run=run, rc=str(rc), left=left)
+        late["left"] = left
     try:
         tid, why = dispatch.request(a.job, a.cls, a.gb, a.expected_min, os.getpid(), root=slots.ROOT, mem=slots.memory_gb)
         if not tid:
@@ -129,13 +136,13 @@ def work(a, run, pinned):
         eventlog.emit(a.job, "started", run=run, slot=sid)
         keep_awake()
         with open(log, "w", encoding="utf-8") as out:
-            rc, peak = run_measured([exe(a.cmd[0]), *a.cmd[1:]], a.dir, out)
+            rc, peak = run_measured([exe(a.cmd[0]), *a.cmd[1:]], a.dir, out, outlived)
         with open(log, "a", encoding="utf-8") as out:
             out.write(f"rc={rc}\n")
         slots.release(sid, root=slots.ROOT, rc=str(rc))
         if peak is not None:
             learn.peak(a.job, peak, rc)
-        return end(rc, peak_gb=None if peak is None else round(peak, 2))
+        return end(rc, peak_gb=None if peak is None else round(peak, 2), **late)
     except Exception:  # noqa: BLE001  a launch that dies must still say so in its log and the event log
         with open(log, "a", encoding="utf-8") as out:
             out.write(traceback.format_exc())
@@ -158,8 +165,11 @@ def keep_awake():
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
 
 
-def run_measured(cmd, cwd, out):
-    """(exit code, peak RAM in GB: the whole process tree on Windows, its largest process on POSIX; or None)."""
+def run_measured(cmd, cwd, out, outlived=None):
+    """(first process's exit code, peak RAM in GB: the whole tree on Windows, its largest process on POSIX; or None).
+
+    On Windows, `outlived(rc, left)` asks to wait for the processes the first one left behind, and hears how many remain.
+    """
     if os.name != "nt":
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         _, status, used = os.wait4(proc.pid, 0)    # this child only: RUSAGE_CHILDREN keeps the peak of every earlier one
@@ -177,10 +187,34 @@ def run_measured(cmd, cwd, out):
         rc = proc.wait()
     if not job:
         return rc, None
+    if outlived:
+        _wait_for_rest(k, job, lambda left: outlived(rc, left))
     info = _JobInfo()
     ok = k.QueryInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info), None)  # extended limit info
     k.CloseHandle(job)
     return rc, info.PeakJobMemoryUsed / 2 ** 30 if ok else None
+
+
+def _wait_for_rest(k, job, tell):
+    """Until the job has no process left or the rest sit idle; `tell` gets the count at each poll."""
+    info, used, idle = _JobAccounting(), None, 0
+
+    def left():
+        ok = k.QueryInformationJobObject(job, 1, ctypes.byref(info), ctypes.sizeof(info), None)
+        return info.ActiveProcesses if ok else 0
+    for _ in range(10):    # a console host closes just after the last program does
+        if not left():
+            return
+        time.sleep(0.1)
+    while (n := left()) or used is not None:
+        tell(n)
+        cpu = info.TotalUserTime + info.TotalKernelTime    # in 100 ns
+        # polls, not time: a laptop asleep is not an idle job
+        idle = idle + 1 if used is not None and cpu - used < POLL_S * 1e5 else 0
+        if not n or idle >= IDLE_POLLS:
+            return
+        used = cpu
+        time.sleep(POLL_S)
 
 
 def _kernel32():
@@ -194,6 +228,14 @@ def _kernel32():
     k.NtResumeProcess = ctypes.WinDLL("ntdll").NtResumeProcess
     k.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     return k
+
+
+class _JobAccounting(ctypes.Structure):
+    """JOBOBJECT_BASIC_ACCOUNTING_INFORMATION."""
+    _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+                ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                ("TotalPageFaultCount", ctypes.c_uint32), ("TotalProcesses", ctypes.c_uint32),
+                ("ActiveProcesses", ctypes.c_uint32), ("TotalTerminatedProcesses", ctypes.c_uint32)]
 
 
 class _JobInfo(ctypes.Structure):

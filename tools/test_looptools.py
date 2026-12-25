@@ -1361,6 +1361,49 @@ def test_launch_refuses_a_run_whose_files_changed_while_it_queued(launcher, caps
     assert "stage.py" in (d / "j.log").read_text(encoding="utf-8") and slots.holders(slots.ROOT) == []
 
 
+WRAPPER = """import os, subprocess, sys
+p = subprocess.Popen([sys.executable, "work.py"])
+open("pid", "w").write(str(p.pid))
+os._exit(int(sys.argv[1]))
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the process tree is only followed on Windows")
+def test_a_launched_job_ends_with_its_last_process_not_its_first(launcher, monkeypatch):
+    launch, d = launcher
+    (d / "wrap.py").write_text(WRAPPER, encoding="utf-8")
+    (d / "work.py").write_text("import time\nend = time.time() + 6\nwhile time.time() < end:\n    sum(range(10 ** 5))\n"
+                               "open('done', 'w').close()\n", encoding="utf-8")
+    a = launch.parse([str(d), "j", "light", "0.5", "5", "1", "j.log", sys.executable, "wrap.py", "15"])
+    seen = []
+    release = slots.release
+    monkeypatch.setattr(slots, "release", lambda *b, **k: (seen.append((d / "done").exists()), release(*b, **k))[1])
+    monkeypatch.setattr(launch, "POLL_S", 0.5)
+    monkeypatch.setattr(launch, "IDLE_POLLS", 4)                       # busy for longer than an idle helper is given
+    assert launch.work(a, "r3", {}) == 1
+    assert seen == [True] and slots.holders(slots.ROOT) == []         # the slot was held until the work was done
+    assert run_events("r3") == ["started", "outlived", "end"]
+    end = eventlog.tail(1)[0]
+    assert end["rc"] == "15" and end["left"] == 0                      # the first process's code, and nothing left
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the process tree is only followed on Windows")
+def test_an_idle_helper_left_behind_does_not_hold_the_slot(launcher, monkeypatch):
+    launch, d = launcher
+    monkeypatch.setattr(launch, "POLL_S", 0.2)
+    monkeypatch.setattr(launch, "IDLE_POLLS", 15)
+    (d / "wrap.py").write_text(WRAPPER, encoding="utf-8")
+    (d / "work.py").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    a = launch.parse([str(d), "j", "light", "0.5", "5", "1", "j.log", sys.executable, "wrap.py", "0"])
+    start = time.monotonic()
+    try:
+        assert launch.work(a, "r4", {}) == 0 and time.monotonic() - start < 30
+        assert slots.pid_alive(int((d / "pid").read_text()))           # left running, not killed
+    finally:
+        os.kill(int((d / "pid").read_text()), 9)
+    assert eventlog.tail(1)[0]["left"] >= 1 and slots.holders(slots.ROOT) == []
+
+
 def test_launch_ends_loudly_without_a_slot(launcher, monkeypatch):
     launch, d = launcher
     monkeypatch.setattr(slots, "memory_gb", lambda: (64.0, 1.0))
