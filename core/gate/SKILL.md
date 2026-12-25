@@ -11,7 +11,8 @@ the project's gate ids, the folder format to copy and any tool restrictions.
 ## Order
 
 1. **List it** in the project's todo-gates file first.
-2. **Draft** with "Lints checked: A.." (read the architecture lints in full and the gates code-lint topic file).
+2. **Draft** with "Lints checked: A.." and what the design does about each (read the architecture lints in full and the
+   gates code-lint topic file). `memlint.py checked <registration.md>` must pass.
    Read the tool's real code path for anything the design patches.
 3. **Dry run**: noise floor, replicate spread and measured cost, on the real stack, peak RAM measured on a slice
    first (`jobs`). The bar must be able to fail on the dry data.
