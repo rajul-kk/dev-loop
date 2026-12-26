@@ -7,6 +7,7 @@ import json
 import sys
 import time
 import uuid
+from datetime import datetime, timedelta
 
 import eventlog
 import slots
@@ -88,13 +89,54 @@ def tick(root=slots.ROOT, mem=slots.memory_gb):
             live = slots.holders(root, prune=False)    # deleting dead holders needs the slot mutex
             if sum(h["cls"] == t["cls"] for h in live) < slots.effective_limits()["limits"][t["cls"]] and not (
                     t["cls"] == "heavy" and (root / "heavy").exists()):
+                granted += _backfill(root, mem, t, full)
                 break
             full.add(t["cls"])  # an older ticket of this class waits, so a slot freed mid-pass stays its
     return granted
 
 
-def wait(ticket, timeout_min=60, poll_s=30, root=slots.ROOT, mem=slots.memory_gb):
-    """Slot id once granted; None after the timeout, when the ticket is withdrawn."""
+BACKFILL_STOP_MIN = 60    # starvation guard: once the head has waited this long, nothing passes it
+
+
+def _ends(h):
+    return datetime.fromisoformat(h["start"]) + timedelta(minutes=float(h["expected_min"]))
+
+
+def fits_at(t, root, mem):
+    """When the ticket would fit if slot holders end on time; None when RAM outside the slots holds it back."""
+    live = sorted(slots.holders(root, prune=False), key=_ends)
+    total, free = mem()
+    for i, h in enumerate(live):
+        free += h["ram_gb"]
+        if slots.decide(t["cls"], t["ram_gb"], live[i + 1:], total, free, False)[0]:
+            return max(datetime.now(), _ends(h))
+    return None
+
+
+def _backfill(root, mem, head, full):
+    """Grant later tickets expected to end before the RAM-starved head could start (EASY backfill)."""
+    if time.time_ns() - head["t"] > BACKFILL_STOP_MIN * 60e9 or not (shadow := fits_at(head, root, mem)):
+        return []
+    granted = []
+    for t in _tickets(root):
+        if (t["t"] <= head["t"] or t.get("sid") or t["cls"] in full or slots.pid_alive(t["pid"]) is False
+                or datetime.now() + timedelta(minutes=t["expected_min"]) > shadow):
+            continue
+        sid = slots.acquire(t["job"], t["cls"], t["ram_gb"], t["expected_min"], t["pid"], root=root, mem=mem,
+                            from_queue=True, sid=t["id"])[0]
+        if sid:
+            try:
+                _write(root, dict(t, sid=sid))
+            except OSError:
+                slots.release(sid, root=root, rc="1")
+                raise
+            eventlog.emit(t["job"], "granted", slot=sid, ticket=t["id"], backfill=head["id"])
+            granted.append((t["id"], sid))
+    return granted
+
+
+def wait(ticket, timeout_min=60, poll_s=30, root=slots.ROOT, mem=slots.memory_gb, withdraw=True):
+    """Slot id once granted; None after the timeout, withdrawing the ticket unless withdraw=False keeps its place."""
     f = _queue(root) / f"{ticket}.json"
     end = time.monotonic() + timeout_min * 60
     while True:
@@ -106,9 +148,11 @@ def wait(ticket, timeout_min=60, poll_s=30, root=slots.ROOT, mem=slots.memory_gb
                     sid = json.loads(f.read_text(encoding="utf-8")).get("sid")
                 except (OSError, ValueError):
                     return None
-                if sid or last:
+                if sid or (last and withdraw):
                     f.unlink()
                     return sid
+                if last:
+                    return None
         except TimeoutError:  # a waiter killed mid-tick leaves the lock until it goes stale; withdraw after that
             pass
         time.sleep(poll_s)

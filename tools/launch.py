@@ -109,6 +109,9 @@ def spawn(cmd, cwd=None, out=subprocess.DEVNULL, env=None):
         return subprocess.Popen(cmd, creationflags=flags, **kw)
 
 
+WAIT_CAP_MIN = 720    # shortcut: a fixed 12 h cap on waiting past wait_min; make it a flag if a job needs longer
+
+
 def work(a, run, pinned):
     log, sid, late = Path(a.dir, a.log), None, {}
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -127,9 +130,12 @@ def work(a, run, pinned):
         tid, why = dispatch.request(a.job, a.cls, a.gb, a.expected_min, os.getpid(), root=slots.ROOT, mem=slots.memory_gb)
         if not tid:
             return end("no-slot", f"no slot: {why}")
-        sid = dispatch.wait(tid, float(a.wait_min), root=slots.ROOT, mem=slots.memory_gb)
+        sid = dispatch.wait(tid, float(a.wait_min), root=slots.ROOT, mem=slots.memory_gb, withdraw=False)
+        if not sid:  # keep its place in line and say so, rather than lose the turn and requeue at the back
+            eventlog.emit(a.job, "waiting", run=run, ticket=tid, minutes=a.wait_min)
+            sid = dispatch.wait(tid, max(WAIT_CAP_MIN - float(a.wait_min), 0), root=slots.ROOT, mem=slots.memory_gb)
         if not sid:
-            return end("no-slot", f"no slot within {a.wait_min} min; relaunch or raise wait_min")
+            return end("no-slot", f"no slot within {max(WAIT_CAP_MIN, float(a.wait_min)):g} min; relaunch when RAM frees")
         if changed := [p for p, f in pinned.items() if not Path(p).is_file() or fingerprint(p) != f]:
             slots.release(sid, root=slots.ROOT, rc="changed")
             return end("changed", f"not started: changed after launch, relaunch to run them: {changed}", changed=changed)

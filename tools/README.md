@@ -103,12 +103,16 @@ until the ticket gets a slot and prints the slot id, which is released with `slo
 waiter's poll (every 30 s) runs the same decision under one lock, so no separate process is needed: tickets are
 taken in request order; one refused for RAM holds back every later ticket until RAM frees, and one refused only
 because its class is full lets later tickets of other classes pass (later tickets of its own class still wait
-behind it). A ticket whose pid has exited is dropped; one that times out is withdrawn. Each pass first clears dead
+behind it). **Backfill:** while a ticket refused for RAM has waited under 60 min, a later ticket may pass it if it is
+expected to end (now plus its `expected_min`) before the earlier one would fit, estimated from the slot holders'
+start plus `expected_min`; when the holders' ending would not free enough RAM (memory outside the slots), nothing
+passes. Its `granted` event names the passed ticket in `backfill`. A ticket whose pid has exited is dropped; one
+that times out is withdrawn, unless the waiter passed `withdraw=False` to keep its place. Each pass first clears dead
 holders' records, then adopts any live holder named after a ticket with no slot recorded (a queue grant uses the
 ticket id as its slot id, so one whose granting process died between the two writes is found again), restoring a
 missing heavy owner record. Holder and owner records are written atomically;
 a job that could never fit (more than RAM minus `os_reserve_gb`, default 4 GB, or an unknown class) is refused at `request`. Each grant
-logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order. `slots.py acquire` with a
+logs a `granted` event. `status` and `loop.py status` list the waiting tickets in order (`loop.py` with minutes waited). `slots.py acquire` with a
 pid joins the queue: its first call files a ticket for that job and pid, and each call runs a pass and returns the
 slot once the ticket is granted (otherwise `queued: <position> of <n>`), so a caller polling it, like
 `with_slot.sh`, takes its turn; when the caller exits, its ticket is dropped (and `status` stops listing it at
@@ -121,8 +125,8 @@ same arguments as `with_slot.sh`. It prints a run id, logs a `queued` event with
 that outlives the shell and the agent's tool call (`--fg` runs it in place). The worker files a queue ticket, waits
 up to `wait_min` for its slot, runs the command in `<dir>` with its output in `<log>` (relative to `<dir>`), then
 appends `rc=<code>`, releases the slot and logs `end` with `rc`, `run`, `out` and `peak_gb`. Every outcome ends
-with an `end` event carrying the run id, so `eventlog.py wait run:<id>` always wakes: `rc=no-slot` when the wait
-runs out, `rc=changed` when a pinned file changed while the job queued (it does not start; relaunch to run the new
+with an `end` event carrying the run id, so `eventlog.py wait run:<id>` always wakes: at `wait_min` it logs
+`waiting` and keeps its place in line, and `rc=no-slot` comes only when no slot frees within 12 hours, `rc=changed` when a pinned file changed while the job queued (it does not start; relaunch to run the new
 code), `rc=launch-error` with the traceback in the log if the launcher itself fails.
 
 - **Early exit (Windows):** if the first process ends or is killed while others it started still run, the job logs

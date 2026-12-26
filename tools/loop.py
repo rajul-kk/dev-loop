@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -99,7 +100,8 @@ def machine_section(root=slots.ROOT, mem=slots.memory_gb, disk=disks, sleep=slee
     return dict(free_gb=round(free, 1), total_gb=round(total, 1), heavy=heavy, disk_free_gb=disk(),
                 slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}{slots.holder_label(h)}{asleep_label(h, slept)}"
                        for h in hs],
-                queue=[f"{t['job']} {t['cls']} {t['ram_gb']} GB" for t in dispatch.waiting(root)])
+                queue=[f"{t['job']} {t['cls']} {t['ram_gb']} GB {(time.time_ns() - t['t']) // 60_000_000_000} min"
+                       for t in dispatch.waiting(root)])
 
 
 def timer_section(sched=SCHED):

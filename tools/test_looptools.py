@@ -273,6 +273,30 @@ def test_queue_grants_in_request_order(tmp_path, monkeypatch):
     assert eventlog.state(tmp_path / "ev.jsonl")["a"]["event"] == "granted"
 
 
+def test_wait_can_keep_its_place_past_the_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    low = lambda: (15.7, 1.0)
+    t = dispatch.request("j", "medium", 4, 30, os.getpid(), root=tmp_path, mem=low)[0]
+    assert dispatch.wait(t, timeout_min=0, poll_s=0, root=tmp_path, mem=low, withdraw=False) is None
+    assert [w["id"] for w in dispatch.waiting(tmp_path)] == [t]
+
+
+def test_backfill_only_jobs_that_end_before_the_starved_head_fits(tmp_path, monkeypatch):
+    monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
+    me, mem = os.getpid(), (lambda: (15.7, 7.0))
+    slots.acquire("run", "medium", 4, 60, me, root=tmp_path, mem=lambda: (15.7, 12.0))   # ends in about 60 min
+    head = dispatch.request("head", "medium", 6, 30, me, root=tmp_path, mem=mem)[0]     # fits once "run" ends
+    dispatch.request("long", "light", 1, 90, me, root=tmp_path, mem=mem)
+    short = dispatch.request("short", "light", 1, 20, me, root=tmp_path, mem=mem)[0]
+    assert dispatch.tick(tmp_path, mem) == [(short, short)]                              # long would delay head
+    assert eventlog.state(tmp_path / "ev.jsonl")["short"]["backfill"] == head
+    late = dispatch.request("late", "light", 1, 20, me, root=tmp_path, mem=mem)[0]
+    monkeypatch.setattr(dispatch, "BACKFILL_STOP_MIN", 0)                                # head has waited too long
+    assert dispatch.tick(tmp_path, mem) == [] and late in [w["id"] for w in dispatch.waiting(tmp_path)]
+    monkeypatch.setattr(dispatch, "BACKFILL_STOP_MIN", 60)
+    assert dispatch.tick(tmp_path, lambda: (15.7, 1.0)) == []                            # held back by outside RAM
+
+
 def test_queue_full_class_drops_dead_and_impossible(tmp_path, monkeypatch):
     monkeypatch.setattr(eventlog, "LOG", tmp_path / "ev.jsonl")
     me, mem = os.getpid(), (lambda: (15.7, 12.0))
@@ -1407,8 +1431,10 @@ def test_an_idle_helper_left_behind_does_not_hold_the_slot(launcher, monkeypatch
 def test_launch_ends_loudly_without_a_slot(launcher, monkeypatch):
     launch, d = launcher
     monkeypatch.setattr(slots, "memory_gb", lambda: (64.0, 1.0))
+    monkeypatch.setattr(launch, "WAIT_CAP_MIN", 0)
     a = launch.parse([str(d), "j", "light", "0.5", "5", "0", "j.log", sys.executable, "-c", "pass"])
     assert launch.work(a, "r2", {}) == 1 and eventlog.tail(1)[0]["rc"] == "no-slot"
+    assert run_events("r2") == ["waiting", "end"]
     assert dispatch.waiting(slots.ROOT) == [] and "no slot within 0 min" in (d / "j.log").read_text(encoding="utf-8")
 
 
