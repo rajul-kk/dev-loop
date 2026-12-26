@@ -16,7 +16,8 @@ def _env_cfg(tmp_path, monkeypatch, data=None):
     if data is not None:
         cfg_path.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setenv("DEVSTACK_CONFIG", str(cfg_path))
-    monkeypatch.setattr(stackconfig, "CFG", stackconfig.load(cfg_path))
+    for k, v in stackconfig.load(cfg_path).items():    # in place: modules hold `from stackconfig import CFG`
+        monkeypatch.setitem(stackconfig.CFG, k, v)
     return cfg_path
 
 

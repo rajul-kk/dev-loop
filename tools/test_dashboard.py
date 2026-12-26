@@ -39,7 +39,8 @@ def graph(tmp_path, monkeypatch):
         "resume_env": {"SECRET_TOKEN": "top-secret-value"}, "notify": ["/usr/bin/notify", "--token=super-secret"],
     }), encoding="utf-8")
     monkeypatch.setenv("DEVSTACK_CONFIG", str(cfg_path))
-    monkeypatch.setattr(stackconfig, "CFG", stackconfig.load(cfg_path))
+    for k, v in stackconfig.load(cfg_path).items():    # in place: modules hold `from stackconfig import CFG`
+        monkeypatch.setitem(stackconfig.CFG, k, v)
     monkeypatch.setattr(dashboard.onboard.resume, "graphs", lambda now=None: [path])
     monkeypatch.setattr(dashboard.onboard.resume, "transcripts", lambda prefix="": [])
     monkeypatch.setattr(loop, "TASKS", str(path))

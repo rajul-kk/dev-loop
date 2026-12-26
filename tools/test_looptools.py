@@ -1866,7 +1866,8 @@ def test_devloop_core_onboard_and_dashboard_smoke(tmp_path, monkeypatch, capsys)
     import stackconfig
     cfg_path = tmp_path / ".devstack.json"
     monkeypatch.setenv("DEVSTACK_CONFIG", str(cfg_path))
-    monkeypatch.setattr(stackconfig, "CFG", stackconfig.load(cfg_path))
+    for k, v in stackconfig.load(cfg_path).items():    # in place: modules hold `from stackconfig import CFG`
+        monkeypatch.setitem(stackconfig.CFG, k, v)
     monkeypatch.setattr(stackconfig, "ext_tools", lambda: None)
     import onboard
     monkeypatch.setattr(onboard.resume, "graphs", lambda now=None: [])
