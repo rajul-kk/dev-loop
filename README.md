@@ -196,7 +196,7 @@ To keep machine-specific details out of the shared instructions, your copy of **
   <img src="assets/workflow.svg" alt="How one dev-loop work cycle connects to the next session through shared project files" width="100%">
 </p>
 
-When you say **"use devloop"**, the assistant follows the same ordered sequence for each change:
+When you say **"use devloop"**, the assistant follows the same ordered sequence for each change. A small, clear change by one agent takes a short loop instead: code with tests, docs, one review, commit.
 
 1. **Check state and relevant lessons** — reads status, the handoff brief, the task list, and any past mistakes ("lints") related to the files being edited.
 2. **Claim one task** — takes a 4-hour lease in `tasks.json` under its own session ID so another thread skips it.

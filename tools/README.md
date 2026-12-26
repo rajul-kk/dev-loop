@@ -244,6 +244,9 @@ queue warns on gaps. An `untangle` receipt (not a skip) also carries `graph: {be
 `codegraph.counts` of the repo's Python files at `HEAD` and in the working tree (tracked and new), or
 `graph: {error}` when there is no commit to compare with.
 
+`receipts.py short "<why>" <paths>` is for a short-loop change (`core/devloop/SKILL.md`): one receipt that stands for
+every step, for the exact content reviewed. After an edit the path needs a new one, or the full loop's receipts.
+
 ## memlint.py
 
 Finds INDEX.md lines that differ from an account's MEMORY.md copy (`--fix` rewrites those copies first), lint
