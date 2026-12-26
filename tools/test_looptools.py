@@ -1743,6 +1743,30 @@ def test_status_marks_a_slot_asleep_only_for_sleeps_after_it_started(tmp_path):
     assert loop.sleeps(run=None, nt=False) == []
 
 
+def test_sweep_resumes_by_case_and_code_drops_a_torn_row_and_guards_registered_runs(tmp_path):
+    import sweep
+    src = tmp_path / "model.py"
+    src.write_text("a = 1\n")
+    code, out = sweep.code_hash(src), tmp_path / "out" / "results.jsonl"
+    cases = [{"w": 1, "t": 300}, {"t": 300, "w": 2}]
+    assert sweep.case_key({"w": 1, "t": 300}) == sweep.case_key({"t": 300, "w": 1}) != sweep.case_key(cases[1])
+    for c in cases:
+        sweep.save(out, sweep.case_key(c), code, {"peak": c["w"]})
+    out.write_text(out.read_text() + '{"key": "x", "co')    # killed mid-append
+    done = sweep.finished(out, code)
+    assert set(done) == {sweep.case_key(c) for c in cases} and out.read_text().endswith("\n")
+    src.write_text("a = 2\n")
+    assert sweep.finished(out, sweep.code_hash(src)) == {}    # changed code: every case runs again
+    with pytest.raises(SystemExit):
+        sweep.finished(out, code, registered=True)
+    assert len(sweep.finished(out, code, registered=True, allow_resume=True)) == 2
+    assert eventlog.state()["sweep"]["event"] == "resumed"
+    assert sweep.finished(tmp_path / "none.jsonl", code, registered=True) == {}
+    with pytest.raises(SystemExit):    # rows from older code still mark a registered run as started
+        sweep.finished(out, sweep.code_hash(src), registered=True)
+    assert sweep.case_key({"mesh": tmp_path / "m.msh"}) == sweep.case_key({"mesh": str(tmp_path / "m.msh")})
+
+
 def test_park_and_budget_survive_rotation_and_concurrent_reservations(monkeypatch):
     import resume
     import resumestate

@@ -32,6 +32,7 @@ LOCAL holds the machine's size, the detached-launch command, the job tables and 
   imports): a run whose pinned files change while it queues does not start (`rc=changed`), so edit freely and
   relaunch. Stop a slot-held job from its leaf up, then check the slot table. (`with_slot.sh` is the older
   launcher, with the same arguments and no run id.)
+- **Sweeps resume by finished case:** a long sweep saves each case as it finishes and skips finished ones on a restart, through `<tools>/sweep.py` (`case_key`, `code_hash`, `finished`, `save`; tools README). Changing the code reruns every case. A registered run never resumes silently: keep the partial file as an interrupted record and restart, unless the owner says to resume.
 - **After:** shut down the VM or container runtime when nothing needs it.
 - **Scheduler watches** that start heavy work on their own need the owner's explicit yes.
 

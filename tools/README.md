@@ -21,6 +21,7 @@ the behaviour.
 | `slots.py` | job slots with a RAM budget |
 | `dispatch.py` | a first-come queue in front of the slots, so jobs that wait get their slot in turn |
 | `launch.py` | run a command under a slot, detached, with a run id, pinned input files and its measured peak RAM |
+| `sweep.py` | resume a sweep by finished case, keyed on the case inputs and the code hash |
 | `with_slot.sh` | the older bash launcher: a slot, a log and an `end` event, with no run id (the caller detaches it) |
 | `eventlog.py` | append-only event log shared by jobs and sessions |
 | `receipts.py` | a record that each loop step ran, the last review tied to the content being committed |
@@ -139,6 +140,10 @@ code), `rc=launch-error` with the traceback in the log if the launcher itself fa
   3, heavy 8 GB) before the job has a measured run.
 - On Windows `bash` and `sh` run Git's bash (not WSL's in System32), with no console window; the machine is kept
   awake while the job runs.
+
+## sweep.py
+
+A sweep imports it to save each finished case to an append-only JSONL and to skip finished cases after a crash. `case_key(inputs)` hashes the case's inputs as canonical JSON. `code_hash(*files)` hashes the files the results depend on, so changed code reruns every case. `save(path, key, code, row)` appends one row and syncs it to disk. `finished(path, code)` returns the cases done under that code, first dropping a row cut off mid-append (L117). With `registered=True` it refuses to resume a run that has any saved rows, from any code, unless `allow_resume=True`, and then logs a `resumed` event: a registered gate never resumes silently. The usual course is to keep the partial file as an interrupted record and start again. One process writes each results file; parallel workers each get their own.
 
 ## eventlog.py
 
