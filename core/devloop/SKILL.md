@@ -77,7 +77,20 @@ the one that governs a step before acting, and before reporting done check the w
   quota compute beyond approved runs, deleting their files, changes to their setup. While the status block shows AWAY
   for my scope, `orchestration-ext` says which of these I may decide and where the rest go.
 
-## The loop (every change; no step the owner's loop leaves on is skipped or shortened; the report says which ran)
+## The loop (every change but a short-loop one; no step the owner's loop leaves on is skipped or shortened; the report says which ran)
+
+**Short loop, for a small, clear change.** Only when all of these hold:
+
+- one agent does it in one sitting, and no other agent or running job uses the files it touches;
+- it is at most 3 files besides tests and docs, a revert undoes it, and a test covers what it changes;
+- it touches no gate, registration, result or published claim, and nothing about security, stored data, concurrency,
+  hooks, skills or tools other agents share; no benchmark runs its code; its task has no evidence policy.
+
+It runs steps 2, 6, 8, then 3 (one review of the final diff by me, with the claim check on any doc edited: no second
+model, no triage agent), 9 (`receipts.py short "<why>" <paths>`) and 10; the claim, the records and the hard rules stay.
+An edit after the review needs a new review and receipt. In doubt, or once the review finds a blocker or a should, or
+the change outgrows the list, run the full loop.
+The report says "short loop" and why.
 
 **The owner's loop** (`loop` in `~/.devstack.json`, set with `onboard.py loop <full|no-triage> [--set step=value]`;
 the status block prints a `loop:` line unless it is the full loop) can turn steps off: `lints` (0), `speed` (2b), `review` (3:

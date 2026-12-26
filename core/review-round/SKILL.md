@@ -8,7 +8,7 @@ description: One dev-loop review round - my own /code-review (plus a lean review
 The agent registry names the second reviewer and the triage agent (`devloop.py agents for reviewer`, `for triage`);
 `orchestration` says how to reach them.
 
-## 1. Reviews (every round the owner's loop keeps: `panel`, the default, is mine plus one by a model that did not write the work, or the solo pass; `self` is mine only; `off` skips the round)
+## 1. Reviews (every round the owner's loop keeps: `panel`, the default, is mine plus one by a model that did not write the work, or the solo pass; `self` is mine only; `off` skips the round; a short-loop change, see `devloop`, gets one review by me)
 
 - **Mine:** `/code-review medium <paths> --max-findings 5`, asking only for findings that would make a run,
   verdict or written claim wrong, with already-decided skips listed. Name each new untracked file as a whole-file
@@ -68,4 +68,4 @@ cited data file holds; a number it does not list is not thereby verified.
 
 From the repo root, after steps 3, 4 and 7, only for files a review actually read:
 `python <tools>/receipts.py review|untangle|last-review <paths>`. Owner skipped a step: `receipts.py skip <step>
-"<their exact words>" <paths>`. Never record a step that did not run.
+"<their exact words>" <paths>`. A short-loop change (`devloop`): `receipts.py short "<why>" <paths>`. Never record a step that did not run.
