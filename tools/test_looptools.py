@@ -442,6 +442,25 @@ def test_cli_runs(argv, tmp_path, repo):
 
 
 # ---- 7 step receipts ----
+def test_short_loop_receipt_covers_only_the_reviewed_content(repo, tmp_path, monkeypatch):
+    log = tmp_path / "receipts.jsonl"
+    monkeypatch.setattr(receipts, "LOG", log)
+    monkeypatch.setattr(receipts.stackconfig, "CFG", {})
+    monkeypatch.chdir(repo)
+    for name in ("small.py", "other.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    receipts.main(["short", "one constant", "small.py"])
+    now = {p: receipts.blob(repo, p) for p in ("small.py", "other.py")}
+    assert receipts.missing(repo, now, log=log) == {"other.py": list(receipts.STEPS)}
+    (repo / "small.py").write_text("x = 2\n", encoding="utf-8")
+    edited = {"small.py": receipts.blob(repo, "small.py")}
+    assert receipts.missing(repo, edited, log=log) == {"small.py": list(receipts.STEPS)}
+    monkeypatch.setattr(receipts.stackconfig, "CFG", {"loop": {"last_review": False}})
+    assert receipts.missing(repo, edited, log=log) == {"small.py": ["review", "untangle"]}
+    with pytest.raises(SystemExit):
+        receipts.main(["short", "small.py"])
+
+
 def test_receipts_follow_content(repo, tmp_path, monkeypatch):
     log, f = tmp_path / "r.jsonl", repo / "new.py"
     f.write_text("x = 1\n")

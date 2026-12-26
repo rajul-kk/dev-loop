@@ -2,6 +2,7 @@
 
 CLI (repo root): python receipts.py <review|untangle|last-review> <path> [...]
                  python receipts.py skip <step> "<owner's words>" <path> [...]
+                 python receipts.py short "<why the change is small>" <path> [...]
 """
 import subprocess
 import sys
@@ -35,12 +36,12 @@ def graph(repo):
         return {"error": f"{type(exc).__name__}: {why}".strip()[:300]}
 
 
-def record(step, repo, paths, skip=None, log=None):
-    if step not in STEPS:
+def record(step, repo, paths, skip=None, log=None, why=None):
+    if step not in STEPS and not (step == "short" and why):
         raise SystemExit(f"step must be one of {STEPS}")
     repo = str(Path(repo).resolve())
     blobs = {p.replace("\\", "/"): blob(repo, p) for p in paths}
-    extra = {"skip": skip} if skip else {}
+    extra = {"skip": skip} if skip else {"why": why} if why else {}
     if step == "untangle" and not skip:
         extra["graph"] = graph(repo)
     return eventlog.emit("receipt", step, log=log or LOG, repo=repo, blobs=blobs, **extra)
@@ -60,7 +61,7 @@ def missing(repo, blobs, log=None, now=None):
             have.setdefault((p, r["event"]), set()).add("*" if r.get("skip") else h)
     out = {}
     for p, h in blobs.items():
-        if h is None:
+        if h is None or h in have.get((p, "short"), ()):    # the short loop covers this exact content only
             continue
         gaps = [s for s in needed if not have.get((p, s))]
         last = have.get((p, "last-review"), set())
@@ -74,6 +75,8 @@ def missing(repo, blobs, log=None, now=None):
 def main(argv):
     if len(argv) >= 4 and argv[0] == "skip":
         print(record(argv[1], ".", argv[3:], skip=argv[2]))
+    elif len(argv) >= 3 and argv[0] == "short":
+        print(record("short", ".", argv[2:], why=argv[1]))
     elif len(argv) >= 2:
         print(record(argv[0], ".", argv[1:]))
     else:
