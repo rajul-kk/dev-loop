@@ -4,8 +4,11 @@ CLI: python loop.py status [--tasks <tasks.json>] [--json]
 """
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -57,15 +60,45 @@ def disks(drives=None, usage=shutil.disk_usage):
     return {d.rstrip("/\\") or "/": round(usage(d).free / 2**30, 1) for d in drives or CFG["disks"]}
 
 
-def machine_section(root=slots.ROOT, mem=slots.memory_gb, disk=disks):
+SLEEP_QUERY = ["wevtutil", "qe", "System", "/c:20", "/rd:true", "/f:xml",
+               "/q:*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]"]
+
+
+def sleeps(run=subprocess.run, nt=os.name == "nt"):
+    """[(slept, woke)] local times of the machine's recent sleeps, newest first, from the Windows power log."""
+    if not nt:   # shortcut: Windows only, add journalctl or pmset when a job runs elsewhere
+        return []
+    try:
+        out = run(SLEEP_QUERY, capture_output=True, text=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    local = lambda s: datetime.fromisoformat(s[:19]).replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    return [(local(s), local(w)) for s, w in
+            re.findall(r"'SleepTime'>([^<]+)</Data><Data Name='WakeTime'>([^<]+)<", out)]
+
+
+def asleep_label(h, slept):
+    """` (asleep 18:13-20:00)` when the machine slept after this holder started: why it looks silent or overdue."""
+    spans = [(s, w) for s, w in slept if w > datetime.fromisoformat(h["start"])]
+    if not spans:
+        return ""
+    s, w = spans[0]
+    more = f", {len(spans) - 1} more" if len(spans) > 1 else ""
+    return f" (asleep {s:%m-%d %H:%M}-{w:%H:%M}{more})"
+
+
+def machine_section(root=slots.ROOT, mem=slots.memory_gb, disk=disks, sleep=sleeps):
     total, free = mem()
     owner = root / "heavy" / "owner.txt"
     heavy = None
     if (root / "heavy").exists():
         lines = owner.read_text(encoding="utf-8").splitlines() if owner.exists() else []
         heavy = next((ln[5:] for ln in lines if ln.startswith("job: ")), "held (no owner.txt)")[:100]
+    hs = slots.holders(root, prune=False)
+    slept = sleep() if hs else []
     return dict(free_gb=round(free, 1), total_gb=round(total, 1), heavy=heavy, disk_free_gb=disk(),
-                slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}{slots.holder_label(h)}" for h in slots.holders(root, prune=False)],
+                slots=[f"{h['id']} {h['cls']} {h['ram_gb']} GB {h['job']}{slots.holder_label(h)}{asleep_label(h, slept)}"
+                       for h in hs],
                 queue=[f"{t['job']} {t['cls']} {t['ram_gb']} GB" for t in dispatch.waiting(root)])
 
 

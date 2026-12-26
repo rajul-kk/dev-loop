@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -1720,6 +1720,27 @@ def test_live_overrun_keeps_heavy_exclusion_and_views_never_prune(tmp_path, monk
     loop.machine_section(tmp_path, mem, lambda: {})
     assert path.exists() and (tmp_path / "heavy").exists()
     assert slots.acquire("second", "heavy", 1, 5, root=tmp_path, mem=mem)[0]
+
+
+def test_status_marks_a_slot_asleep_only_for_sleeps_after_it_started(tmp_path):
+    import loop
+    mem = lambda: (32, 24)
+    sid, _ = slots.acquire("sim", "light", 1, 600, os.getpid(), tmp_path, mem)
+    path = tmp_path / "slots" / f"{sid}.json"
+    h = json.loads(path.read_text())
+    now = datetime.now().replace(microsecond=0)
+    h["start"] = (now - timedelta(hours=1)).isoformat()
+    path.write_text(json.dumps(h))
+    before, during = (now - timedelta(hours=3), now - timedelta(hours=2)), (now - timedelta(minutes=50), now - timedelta(minutes=20))
+    assert loop.machine_section(tmp_path, mem, lambda: {}, sleep=lambda: [before])["slots"][0].endswith("sim")
+    assert loop.machine_section(tmp_path, mem, lambda: {}, sleep=lambda: [during, before])["slots"][0].endswith(
+        f"sim (asleep {during[0]:%m-%d %H:%M}-{during[1]:%H:%M})")
+    xml = ("<Data Name='SleepTime'>2026-12-23T18:13:01.1114086Z</Data><Data Name='WakeTime'>2026-12-23T20:00:26.93Z</Data>"
+           "<Data Name='SleepDuration'>8798</Data>")
+    [(s, w)] = loop.sleeps(run=lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=xml), nt=True)
+    assert (w - s).total_seconds() == 6445 and s == datetime(2026, 12, 23, 18, 13, 1, tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    assert loop.sleeps(run=lambda *a, **k: (_ for _ in ()).throw(OSError("no wevtutil")), nt=True) == []
+    assert loop.sleeps(run=None, nt=False) == []
 
 
 def test_park_and_budget_survive_rotation_and_concurrent_reservations(monkeypatch):

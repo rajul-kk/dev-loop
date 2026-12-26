@@ -89,7 +89,7 @@ peak plus a margin (`SLOTS_MARGIN_GB`, default 2; slots taken in the last 5 minu
 their jobs may not have allocated yet), and, for medium, no heavy job runs while free RAM is under
 `SLOTS_MEDIUM_MIN_FREE_GB` (default 4). The folder is `SLOTS_DIR` or the config's `slots_dir`. Holders are files in
 `slots/<id>.json`; admission drops a holder whose PID exited, or a PID-less holder after twice its estimate.
-A live or inaccessible PID stays reserved even when overdue. Status views mark stale and overdue holders without deleting them. A heavy slot also creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
+A live or inaccessible PID stays reserved even when overdue. Status views mark stale and overdue holders without deleting them. On Windows, `loop.py status` also marks a holder `asleep` with the most recent sleep span when the machine slept after the holder started. It reads the power log, so a silent or overdue job can be told apart from a hung one. It changes no power settings. A heavy slot also creates the `heavy/` folder (with `owner.txt`) for sessions that check it, and is refused while that folder exists.
 Optional config `resources` (`{os_reserve_gb, margin_gb, medium_min_free_gb, limits: {light, medium, heavy}}`) overrides defaults;
 `SLOTS_*` environment variables take precedence over `resources`, and `slots.py status` notes active env overrides.
 
